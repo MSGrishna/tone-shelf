@@ -7,6 +7,7 @@ One guitar plugin with a shelf of artist-inspired sounds. Pick an artist, pick a
 | Jack Garratt (*Phase*) | Weathered, Falling, Direct Clean, Washed Out, Amp Breakup, Wall of Drive, Octave Lead, Off-Grid Pump |
 | Polyphia (*New Levels New Devils*) | Snap Clean, Wide Clean, Voice Lead, Breakup, Singing Lead, Heavy Riff |
 | Avralize (*liminal*) | Snap Clean, Thump Clean, Groove Crunch, Tight Heavy, Wide Heavy, Pulse Heavy, Solo Lead, Tape Haze |
+| Plini | Glass Clean, Dream Clean, Mellow Lead, Soaring Lead, Triple Octave Lead, Heavy Octave Fuzz, Clear Heavy |
 
 These are general tones with a song or rig as a pointer, except "Weathered" and "Falling", which aim at the songs. Every knob position is an estimate; none was matched against a recording. Unofficial, and not connected with any artist or gear maker.
 
