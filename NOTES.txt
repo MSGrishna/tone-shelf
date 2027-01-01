@@ -1,1 +1,1 @@
-New: a Help page that explains every control, and short hints when you hold the pointer over one.
+New: an EQ that sets itself. Press EQ, then Listen, and play for 8 seconds. Or press a word such as Boomy or Harsh.

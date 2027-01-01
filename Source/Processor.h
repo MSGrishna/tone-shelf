@@ -1,6 +1,7 @@
 #pragma once
 #include "Updater.h"
 #include "Tuner.h"
+#include "Eq.h"
 
 class Processor : public juce::AudioProcessor
 {
@@ -30,14 +31,17 @@ public:
     void selectArtist (size_t);
     juce::String soundName (size_t artist) const;
     void applySound (size_t artist, const Preset&);
+    EqSettings eq (size_t artist) const;
+    void setEq (size_t artist, const EqSettings&);
     static juce::String paramId (size_t artist, const char* id); // "*input" names a shared control
 
     juce::AudioProcessorValueTreeState state;
     std::array<std::atomic<float>, 2> level {}; std::atomic<float> scale { 1 };
     juce::SharedResourcePointer<Updater> updater;
     TunerFeed tuner; std::atomic<bool> tuning { false }, tunerMutes { true };   // not saved: tuning ends when the window closes
+    std::array<AudioFeed<1 << 16>, 2> heard; std::atomic<bool> listening { false };                          // the sound before the EQ, while the EQ page is open
 private:
-    struct Slot { std::unique_ptr<ArtistEngine> engine; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; };
+    struct Slot { std::unique_ptr<ArtistEngine> engine; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; Eq eq; std::array<std::atomic<float>*, 3 + 2 * eqBands> rawEq; std::map<juce::String, EqSettings> eqOf; };   // eqOf: the EQ of the other sounds
     std::vector<Slot> slots; juce::CriticalSection names;
     std::atomic<float>*rawArtist, *rawInput, *rawGate, *rawHumbucker, *rawTempo;
     size_t playing = 0; float fade = 1, fadeStep = 0.01f; float mute = 1; bool prepared = false;

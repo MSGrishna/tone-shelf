@@ -151,6 +151,142 @@ struct TunerView : Component
     Processor& p; ToggleButton silent; std::vector<double> recent; double shownHz = 0; int age = 1000, frame = 0;
 };
 
+// The equaliser page: set it by listening, by naming what bothers you, or by hand.
+struct EqView : Component
+{
+    struct Plot : Component, SettableTooltipClient
+    {
+        explicit Plot (EqView& o) : v (o) { setTitle ("EQ curve"); setMouseCursor (MouseCursor::NormalCursor); }
+        Rectangle<float> area() const { return getLocalBounds().toFloat().reduced (12, 0).withTrimmedTop (26).withTrimmedBottom (42); }
+        float x (double f) const { const auto a = area(); return a.getX() + a.getWidth() * (float) (std::log (f / 40) / std::log (16000.0 / 40)); }
+        float y (double db) const { const auto a = area(); return a.getCentreY() - (float) (db / 15) * a.getHeight() / 2; }
+        Point<float> dot (size_t i) const { return { x (v.shown.freq[i]), y (v.shown.gain[i]) }; }
+        int near (Point<float> m) const { int k = -1; float d = 24; for (size_t i = 0; i < eqBands; ++i) if (const float e = dot (i).getDistanceFrom (m); e < d) { d = e; k = (int) i; } return k; }
+        void paint (Graphics& g) override
+        {
+            auto& c = theme (*this); const auto b = getLocalBounds().toFloat().reduced (0.5f), a = area(); const double fs = jmax (8000.0, v.p.getSampleRate());
+            g.setColour (Colour (c.panel)); g.fillRoundedRectangle (b, 8); g.setColour (Colour (c.line)); g.drawRoundedRectangle (b, 8, 1);
+            for (size_t i = 0; i < eqBands; ++i)
+            {
+                const float l = i == 0 ? a.getX() : x (eqBand[i].lo), r = i + 1 == eqBands ? a.getRight() : x (eqBand[i].hi); const bool hot = (int) i == held || (held < 0 && (int) i == over);
+                if (hot) { g.setColour (Colour (c.accent).withAlpha (0.07f)); g.fillRect (Rectangle<float>::leftTopRightBottom (l, a.getY(), r, a.getBottom())); }
+                if (i > 0) { g.setColour (Colour (c.line).withAlpha (0.6f)); g.fillRect (l, a.getY(), 1.0f, a.getHeight()); }
+                g.setColour (Colour (c.dim)); g.setFont (font (12)); const Rectangle<float> w (l, 0, r - l, 20);
+                g.drawText ("too much: " + String (eqBand[i].tooMuch), w.withY (a.getY() - 21), Justification::centred); g.drawText ("too little: " + String (eqBand[i].tooLittle), w.withY (a.getBottom() + 2), Justification::centred);
+            }
+            g.setFont (font (11)); for (auto& [f, t] : std::initializer_list<std::pair<double, const char*>> { { 50, "50" }, { 100, "100" }, { 200, "200" }, { 500, "500" }, { 1000, "1k" }, { 2000, "2k" }, { 5000, "5k" }, { 10000, "10k Hz" } })
+                g.drawText (t, Rectangle<float> (x (f) - 25, a.getBottom() + 20, 50, 16), Justification::centred);
+            g.saveState(); g.reduceClipRegion (a.toNearestInt()); EqCurve k; k.set (v.shown, fs); k.switchCuts (v.shown);
+            if (v.seen)   // what you hear: the measured sound with the curve applied
+            {
+                Path s; s.startNewSubPath (a.getX(), a.getBottom());
+                for (int i = 0; i < eqPoints; ++i) { double d = 0; for (int j = -2; j <= 2; ++j) d += v.live[(size_t) jlimit (0, eqPoints - 1, i + j)] / 5; const double f = eqPointHz (i); d += (v.shown.on ? k.db (f, fs) : 0); s.lineTo (x (f), a.getBottom() - a.getHeight() * (float) jlimit (0.0, 1.0, (d + 85) / 70)); }
+                s.lineTo (x (eqPointHz (eqPoints - 1)), a.getBottom()); s.closeSubPath(); g.setColour (Colour (c.cool).withAlpha (0.25f)); g.fillPath (s);
+            }
+            g.setColour (Colour (c.line)); g.fillRect (a.getX(), y (0), a.getWidth(), 1.0f);
+            Path line; bool begun = false; for (float px = a.getX(); px <= a.getRight(); px += 3) { const float py = y (k.db (40 * std::pow (400.0, (px - a.getX()) / a.getWidth()), fs)); if (begun) line.lineTo (px, py); else line.startNewSubPath (px, py); begun = true; }
+            const Colour mark (v.shown.on ? c.accent : c.offText); g.setColour (mark); g.strokePath (line, PathStrokeType (2.5f)); g.restoreState();
+            for (size_t i = 0; i < eqBands; ++i) { const auto d = dot (i); g.setColour (Colour (c.panel)); g.fillEllipse (Rectangle<float> (18, 18).withCentre (d)); g.setColour (mark); g.fillEllipse (Rectangle<float> (13, 13).withCentre (d)); }
+            if (const int i = held >= 0 ? held : over; i >= 0)
+            {
+                const auto d = dot ((size_t) i); const float f = v.shown.freq[(size_t) i], n = v.shown.gain[(size_t) i]; const String t = String (eqBand[(size_t) i].name) + "  " + (n > 0 ? "+" : "") + String (n, 1) + " dB at " + hz (f);
+                auto r = Rectangle<float> (190, 22).withCentre ({ d.x, d.y + (d.y < a.getY() + 40 ? 24.0f : -24.0f) }); r.setX (jlimit (a.getX(), a.getRight() - r.getWidth(), r.getX())); g.setColour (Colour (c.knob)); g.fillRoundedRectangle (r, 5); g.setColour (Colour (c.pointer)); g.setFont (font (13, true)); g.drawText (t, r, Justification::centred);
+            }
+        }
+        void mouseMove (const MouseEvent& e) override { const int k = near (e.position); if (k != over) { over = k; setMouseCursor (k < 0 ? MouseCursor::NormalCursor : MouseCursor::DraggingHandCursor); repaint(); } }
+        void mouseExit (const MouseEvent&) override { over = -1; repaint(); }
+        void mouseDown (const MouseEvent& e) override { held = near (e.position); if (held < 0) return; v.remember(); grab = dot ((size_t) held) - e.position; for (auto* q : { gain(), freq() }) q->beginChangeGesture(); }
+        void mouseDrag (const MouseEvent& e) override
+        {
+            if (held < 0 || ! e.mouseWasDraggedSinceMouseDown()) return;
+            const auto& b = eqBand[(size_t) held]; const auto a = area(); const auto m = e.position + grab; v.turnOn();
+            const float n = jlimit (-eqMaxGain, eqMaxGain, (a.getCentreY() - m.y) / (a.getHeight() / 2) * 15); gain()->setValueNotifyingHost (gain()->convertTo0to1 (std::abs (n) < 0.4f ? 0.0f : n));
+            freq()->setValueNotifyingHost (freq()->convertTo0to1 (jlimit (b.lo, b.hi, (float) (40 * std::pow (400.0, (m.x - a.getX()) / a.getWidth())))));
+        }
+        void mouseUp (const MouseEvent&) override { if (held >= 0) for (auto* q : { gain(), freq() }) q->endChangeGesture(); held = -1; repaint(); }
+        void mouseDoubleClick (const MouseEvent& e) override { if (const int k = near (e.position); k >= 0) { auto s = v.p.eq (v.a); s.gain[(size_t) k] = 0; s.freq[(size_t) k] = eqBand[(size_t) k].freq; v.change (s, {}); } }
+        RangedAudioParameter* gain() const { return v.p.state.getParameter (Processor::paramId (v.a, eqBand[(size_t) held].id)); }
+        RangedAudioParameter* freq() const { return v.p.state.getParameter (Processor::paramId (v.a, eqBand[(size_t) held].freqId)); }
+        EqView& v; int held = -1, over = -1; Point<float> grab;
+    };
+    static String hz (float f) { return f < 1000 ? String (roundToInt (f)) + " Hz" : String (f / 1000, 1) + " kHz"; }
+
+    explicit EqView (Processor& pr) : p (pr), plot (*this)
+    {
+        setTitle ("EQ"); goal.addItemList ({ "Playing on its own", "With a band or track", "Lead over a track" }, 1); goal.setSelectedId (1, dontSendNotification); goal.setTitle ("What is this sound for?"); goal.setTooltip ("On its own keeps the lows. With a band makes room for bass and drums. Lead also lifts the mids, so solos stand out.");
+        listen.setTooltip ("Listens while you play, then sets the EQ for this sound. Undo brings the old one back."); listen.onClick = [this] { if (hearing) stop ("Stopped. Nothing was changed."); else start(); };
+        for (auto& f : eqFixes) { auto* b = fixes.add (new TextButton (f.name)); b->setTooltip (f.why); b->onClick = [this, &f] { stop ({}); auto s = p.eq (a); const bool moved = applyFix (s, f); change (s, moved ? String (f.why) + " Press again for more." : String (f.limit)); }; addAndMakeVisible (b); }
+        undo.setTooltip ("Takes back the last EQ change"); undo.onClick = [this] { if (past.empty()) return; stop ({}); const auto s = past.back(); past.pop_back(); p.setEq (a, s); say ("Undone."); sync(); };
+        flat.setTooltip ("Sets every band back to zero"); flat.onClick = [this] { stop ({}); EqSettings s; s.on = p.eq (a).on; change (s, "Flat: the EQ changes nothing now."); };
+        on.setButtonText ("EQ ON"); on.setTooltip (helpFor (0, "eqOn"));
+        for (Component* c : std::initializer_list<Component*> { &goal, &listen, &undo, &flat, &on, &plot }) addAndMakeVisible (c);
+    }
+    void show (size_t artist)
+    {
+        a = artist; sound = p.soundName (a); past.clear(); hearing = false; knobs.clear(); onAtt.reset();
+        onAtt = std::make_unique<APVTS::ButtonAttachment> (p.state, Processor::paramId (a, "eqOn"), on);
+        auto add = [this] (const char* id, const String& label) { auto* k = knobs.add (new Knob (p.state, Processor::paramId (a, id), label, helpFor (a, id))); k->slider.onDragStart = [this] { remember(); turnOn(); }; addAndMakeVisible (k); };
+        add ("eqLowCut", "LOW CUT"); for (auto& b : eqBand) add (b.id, String (b.name).toUpperCase()); add ("eqHighCut", "HIGH CUT");
+        greet(); sync(); resized();
+    }
+    void greet() { say ("New to EQ? Press Listen and play. Then switch EQ ON off and on to compare; the volume stays the same."); }
+    void visibilityChanged() override { if (isVisible()) { for (auto& h : p.heard) h.clear(); seen = false; p.listening = true; } else { p.listening = false; hearing = false; sync(); } }
+    void remember() { const auto s = p.eq (a); if (past.empty() || past.back() != s) past.push_back (s); if (past.size() > 50) past.erase (past.begin()); sync(); }
+    void turnOn() { if (auto* q = p.state.getParameter (Processor::paramId (a, "eqOn")); q->getValue() < 0.5f) { q->beginChangeGesture(); q->setValueNotifyingHost (1); q->endChangeGesture(); } }
+    void change (const EqSettings& s, const String& text) { remember(); p.setEq (a, s); if (text.isNotEmpty()) say (text); sync(); }
+    void say (const String& t) { message = t; repaint(); }
+    void sync() { undo.setEnabled (! past.empty()); listen.setButtonText (hearing ? "Stop" : "Listen"); listen.setToggleState (hearing, dontSendNotification); repaint(); }
+    void start() { ear.clear(); hearing = true; waited = 0; last = Time::getMillisecondCounterHiRes(); say ("Play what you would normally play with this sound, on low and high strings."); sync(); }
+    void stop (const String& t) { if (! hearing) return; hearing = false; if (t.isNotEmpty()) say (t); sync(); }
+    void finish()
+    {
+        hearing = false; const auto goalNow = (EqGoal) jmax (0, goal.getSelectedId() - 1); const auto s = ear.suggest (goalNow); StringArray done;
+        for (size_t i = 0; i < eqBands; ++i) if (const float n = s.gain[i]; n != 0) done.add (String (eqBand[i].name) + (n > 0 ? " +" : " ") + String (n, 1));
+        change (s, done.isEmpty() ? String ("Already well balanced. Only the rumble below ") + hz (s.lowCut) + " was cut." : "Done: " + done.joinIntoString (", ") + " dB. Switch EQ ON off and on to compare. Undo takes it back.");
+    }
+    void tick()
+    {
+        if (const auto now = p.soundName (a); now != sound) { sound = now; past.clear(); stop ({}); greet(); sync(); }
+        if (! isVisible()) return;
+        const double fs = p.getSampleRate(), t = Time::getMillisecondCounterHiRes(), dt = jmin (0.1, (t - last) / 1000); last = t; bool sounding = false;
+        if (fs > 0)
+            if (const auto l = p.heard[0].latest (eqWindow (fs)), r = p.heard[1].latest (eqWindow (fs)); ! l.empty() && l.size() == r.size())
+            {
+                // The feed stands still when the host stops calling the plugin: that is silence, not a held note.
+                const auto stamp = p.heard[0].written(); const bool fresh = stamp != lastStamp; lastStamp = stamp; EqSpectrum s; if (fresh) s = eqSpectrum (l, r, fs); else s.fill (-140);
+                for (size_t i = 0; i < s.size(); ++i) live[i] = seen ? live[i] + (s[i] > live[i] ? 0.5 : 0.12) * (s[i] - live[i]) : s[i];
+                seen = true; if (hearing && fresh) sounding = ear.add (s, dt);
+            }
+        if (hearing)
+        {
+            waited = sounding ? 0 : waited + dt;
+            if (ear.progress() >= 1) finish();
+            else if (waited > 20) stop ("Heard nothing. Check that the IN meter moves. In a DAW, arm the track and turn monitoring on, or play back a recording.");
+            else repaint();
+        }
+        const auto s = p.eq (a); if (s != shown) { shown = s; repaint(); } else plot.repaint();
+    }
+    void paint (Graphics& g) override
+    {
+        auto& c = theme (*this);
+        auto card = [&] (Rectangle<int> r, const String& t, const String& s) { const auto b = r.toFloat().reduced (0.5f); g.setColour (Colour (c.panel)); g.fillRoundedRectangle (b, 8); g.setColour (Colour (c.line)); g.drawRoundedRectangle (b, 8, 1); r = r.reduced (12, 9); g.setColour (Colour (c.text)); g.setFont (font (13, true)); g.drawText (t, r.removeFromTop (18), Justification::centredLeft); g.setColour (Colour (c.dim)); g.setFont (font (12)); g.drawText (s, r.removeFromTop (16), Justification::centredLeft); };
+        card (autoBox, "SET IT FOR ME", "Choose what the sound is for, press Listen and play for 8 seconds"); card (fixBox, "WHAT BOTHERS YOU?", "Press a word, listen, press again for more"); card (knobBox, {}, {});
+        if (hearing) { auto b = Rectangle<float> ((float) autoBox.getX() + 12, (float) autoBox.getBottom() - 15, (float) autoBox.getWidth() - 24, 6); g.setColour (Colour (c.track)); g.fillRoundedRectangle (b, 3); g.setColour (Colour (c.accent)); g.fillRoundedRectangle (b.withWidth (jmax (6.0f, b.getWidth() * (float) ear.progress())), 3); }
+        g.setColour (Colour (c.text)); g.setFont (font (14)); g.drawFittedText (message, messageBox, Justification::centredLeft, 2);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds(); auto top = r.removeFromTop (112); autoBox = top.removeFromLeft (440); top.removeFromLeft (8); fixBox = top;
+        auto q = autoBox.reduced (12, 0).withTrimmedTop (50).withHeight (34); listen.setBounds (q.removeFromRight (110)); q.removeFromRight (8); goal.setBounds (q);
+        auto f = fixBox.reduced (12, 0).withTrimmedTop (48).withTrimmedBottom (8); const int w = (f.getWidth() - 18) / 4; for (int i = 0; i < fixes.size(); ++i) fixes[i]->setBounds (f.getX() + (i % 4) * (w + 6), f.getY() + (i / 4) * 29, w, 25);
+        r.removeFromTop (4); auto bar = r.removeFromTop (36); on.setBounds (bar.removeFromLeft (84).withTrimmedLeft (4)); flat.setBounds (bar.removeFromRight (64).reduced (0, 4)); bar.removeFromRight (6); undo.setBounds (bar.removeFromRight (64).reduced (0, 4)); messageBox = bar.reduced (8, 0); r.removeFromTop (4);
+        knobBox = r.removeFromBottom (128); r.removeFromBottom (8); plot.setBounds (r);
+        auto k = knobBox.reduced (12, 6); const int n = jmax (1, knobs.size()); for (int i = 0; i < knobs.size(); ++i) knobs[i]->setBounds (k.getX() + i * k.getWidth() / n, k.getY(), k.getWidth() / n, k.getHeight());
+    }
+    Processor& p; size_t a = 0; EqSettings shown; EqSpectrum live {}; bool seen = false, hearing = false; double waited = 0, last = 0; size_t lastStamp = 0; EqListener ear; std::vector<EqSettings> past; String message, sound;
+    ComboBox goal; TextButton listen, undo { "Undo" }, flat { "Flat" }; ToggleButton on; OwnedArray<TextButton> fixes; OwnedArray<Knob> knobs; std::unique_ptr<APVTS::ButtonAttachment> onAtt; Plot plot; Rectangle<int> autoBox, fixBox, messageBox, knobBox;
+};
+
 // Explains the window and every control of the selected artist, in the order they appear.
 struct HelpView : Component
 {
@@ -193,7 +329,7 @@ struct HelpView : Component
         auto& cards = page.cards; cards.clear();
         cards.push_back ({ "THE WINDOW", "Signal runs from the top left to the bottom right. A dot beside a section's name turns it on or off. Hold the pointer over any control for a short explanation.", {
             { "Artist tabs", "Each artist has its own amps, effects and sounds, and keeps its own settings while you switch." }, { "Sound menu", "Ready-made tones to start from. The song named under it is a pointer, not a copy." },
-            { "Reset", "Puts every knob back to the selected sound." }, { "Tuner", "Tunes the guitar. The output is muted until you close it, unless you turn that off." },
+            { "Reset", "Puts every knob back to the selected sound. The EQ stays; it has its own Flat button." }, { "EQ", "Shapes the finished sound. \"EQ: on\" means it is active for this sound." }, { "Tuner", "Tunes the guitar. The output is muted until you close it, unless you turn that off." },
             { "Updates", "Looks for new sounds and versions. It says so when one is ready to install." },
             { "IN meter", "Your guitar. Hard strums should reach the shaded band." }, { "OUT meter", "The finished sound. Red means too loud: lower OUTPUT." }, { "HUMBUCKER", helpFor (a, "*humbucker") },
             { "Knobs", "Drag up or down. Double-click for the default, or click the number to type a value." } }, {} });
@@ -204,7 +340,11 @@ struct HelpView : Component
             for (auto* k : d.knobs) c.lines.push_back ({ Section::labelOf (a, k), helpFor (a, k) });
             cards.push_back (std::move (c));
         }
+        Card e { "EQ PAGE", helpFor (a, "eqOn"), { { "Listen", helpFor (a, "eqListen") }, { "Words", helpFor (a, "eqWords") }, { "Dots", helpFor (a, "eqDots") }, { "LOW CUT", helpFor (a, "eqLowCut") } }, {} };
+        for (auto& b : eqBand) e.lines.push_back ({ String (b.name).toUpperCase(), helpFor (a, b.id) });
+        e.lines.push_back ({ "HIGH CUT", helpFor (a, "eqHighCut") });
         if (app) cards.back().lines.push_back ({ "TEMPO", helpFor (a, "*tempo") });
+        cards.push_back (std::move (e));
         resized(); page.repaint(); view.setViewPosition (0, 0);
     }
     void resized() override { view.setBounds (getLocalBounds()); if (getWidth() > 0) page.arrange (getWidth() - 20); }
@@ -214,7 +354,7 @@ struct HelpView : Component
 struct Panel : Component, private ChangeListener
 {
     static constexpr int W = 1000, H = 700;
-    Panel (Processor& pr, Look& l) : p (pr), look (l), tunerView (pr)
+    Panel (Processor& pr, Look& l) : p (pr), look (l), tunerView (pr), eqView (pr)
     {
         for (size_t a = 0; a < artists().size(); ++a)
         {
@@ -227,7 +367,8 @@ struct Panel : Component, private ChangeListener
         reset.setTooltip ("Put every control back to the selected sound"); reset.onClick = [this] { if (auto* s = lib->find (shown, p.soundName (shown))) p.applySound (shown, *s); };
         hb.setButtonText ("HUMBUCKER"); hb.setTooltip (helpFor (0, "*humbucker")); hbAtt = std::make_unique<APVTS::ButtonAttachment> (p.state, "humbucker", hb);
         update.onClick = [this] { if (p.updater->status().state == Updater::Available) p.updater->install(); else showMenu(); };
-        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &tune, &help, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
+        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &equal, &tune, &help, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
+        equal.setTooltip ("Shapes the finished sound. It can set itself while you play."); equal.onClick = [this] { open (eqView.isVisible() ? nullptr : &eqView); }; addChildComponent (eqView);
         tune.setTooltip ("Tunes the guitar from its dry signal"); tune.onClick = [this] { open (tunerView.isVisible() ? nullptr : &tunerView); }; addChildComponent (tunerView);
         help.setTooltip ("Explains every control"); help.onClick = [this] { open (helpView.isVisible() ? nullptr : &helpView); }; addChildComponent (helpView);
         setSize (W, H); show (p.artist()); p.updater->addChangeListener (this); refreshUpdate(); p.updater->checkIfDue();
@@ -240,11 +381,11 @@ struct Panel : Component, private ChangeListener
         sections.clear(); const bool app = p.wrapperType == AudioProcessor::wrapperType_Standalone;
         for (auto& row : artists()[a].rows) for (auto& d : row) addAndMakeVisible (sections.add (new Section (p.state, a, d, app)));
         if (app) { auto* out = sections.getLast(); out->addKnob (p.state, "tempo", "TEMPO", helpFor (a, "*tempo")); out->subtitle = "Level and app tempo"; }   // a DAW supplies its own tempo
-        helpView.show (a, app); open (tunerView.isVisible() ? (Component*) &tunerView : helpView.isVisible() ? &helpView : nullptr); refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
+        helpView.show (a, app); eqView.show (a); open (eqView.isVisible() ? (Component*) &eqView : tunerView.isVisible() ? (Component*) &tunerView : helpView.isVisible() ? &helpView : nullptr); refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
     }
-    void open (Component* page)      // the tuner or the help in place of the controls, or null for the controls
+    void open (Component* page)      // the EQ, the tuner or the help in place of the controls, or null for the controls
     {
-        tunerView.setVisible (page == &tunerView); helpView.setVisible (page == &helpView); tune.setToggleState (page == &tunerView, dontSendNotification); help.setToggleState (page == &helpView, dontSendNotification);
+        tunerView.setVisible (page == &tunerView); helpView.setVisible (page == &helpView); eqView.setVisible (page == &eqView); equal.setToggleState (page == &eqView, dontSendNotification); tune.setToggleState (page == &tunerView, dontSendNotification); help.setToggleState (page == &helpView, dontSendNotification);
         for (auto* s : sections) s->setVisible (page == nullptr);
     }
     void refill()
@@ -266,6 +407,7 @@ struct Panel : Component, private ChangeListener
     {
         mIn.feed (p.level[0].exchange (0)); mOut.feed (p.level[1].exchange (0)); tunerView.tick();
         if (p.artist() != shown) show (p.artist()); else syncName();
+        eqView.tick(); equal.setButtonText (p.eq (shown).on ? "EQ: on" : "EQ");
     }
 
     void changeListenerCallback (ChangeBroadcaster*) override { if (p.updater->library() != lib) refill(); refreshUpdate(); }
@@ -305,8 +447,8 @@ struct Panel : Component, private ChangeListener
     {
         auto top = Rectangle<int> (166, 14, 664, 32); const int w = jmin (150, top.getWidth() / jmax (1, tabs.size())); for (auto* t : tabs) t->setBounds (top.removeFromLeft (w));
         update.setBounds (W - 16 - 140, 14, 140, 32);
-        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32); tune.setBounds (446, 56, 72, 32); help.setBounds (526, 56, 72, 32);
-        for (Component* c : std::initializer_list<Component*> { &tunerView, &helpView }) c->setBounds (Rectangle<int> (W, H).reduced (16).withTrimmedTop (122));
+        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32); equal.setBounds (446, 56, 72, 32); tune.setBounds (526, 56, 72, 32); help.setBounds (606, 56, 72, 32);
+        for (Component* c : std::initializer_list<Component*> { &eqView, &tunerView, &helpView }) c->setBounds (Rectangle<int> (W, H).reduced (16).withTrimmedTop (122));
         mIn.setBounds (740, 58, 244, 16); mOut.setBounds (740, 80, 244, 16); hb.setBounds (768, 102, 130, 20);
         if (sections.isEmpty()) return;
         auto r = Rectangle<int> (W, H).reduced (16).withTrimmedTop (122); const auto& rows = artists()[shown].rows; const int gap = 8, h = (r.getHeight() - gap * ((int) rows.size() - 1)) / (int) rows.size(); int i = 0;
@@ -318,7 +460,7 @@ struct Panel : Component, private ChangeListener
         }
     }
     Processor& p; Look& look; size_t shown = 0; std::shared_ptr<const Library> lib; String name;
-    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, tune { "Tuner" }, help { "Help" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" }; TunerView tunerView; HelpView helpView;
+    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, equal { "EQ" }, tune { "Tuner" }, help { "Help" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" }; TunerView tunerView; EqView eqView; HelpView helpView;
     std::unique_ptr<APVTS::ButtonAttachment> hbAtt;
 };
 

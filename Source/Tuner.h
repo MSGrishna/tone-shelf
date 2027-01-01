@@ -7,16 +7,19 @@
 #include <vector>
 
 // The audio thread writes the dry guitar here, the window reads the newest stretch.
-class TunerFeed
+template <size_t size> class AudioFeed
 {
 public:
     void push (float x) { const auto i = pos.load (std::memory_order_relaxed); ring[i % size].store (x, std::memory_order_relaxed); pos.store (i + 1, std::memory_order_release); }
     std::vector<float> latest (size_t n) const
     { n = std::min (n, size / 2); std::vector<float> v (n); const auto end = pos.load (std::memory_order_acquire); if (end < n) return {}; for (size_t i = 0; i < n; ++i) v[i] = ring[(end - n + i) % size].load (std::memory_order_relaxed); return v; }
+    size_t written() const { return pos.load (std::memory_order_acquire); }
     void clear() { pos = 0; }
 private:
-    static constexpr size_t size = 1 << 17; std::array<std::atomic<float>, size> ring {}; std::atomic<size_t> pos { 0 };
+    std::array<std::atomic<float>, size> ring {}; std::atomic<size_t> pos { 0 };
 };
+
+using TunerFeed = AudioFeed<1 << 17>;
 
 constexpr double tunerWindow = 0.16;              // seconds of sound per reading
 

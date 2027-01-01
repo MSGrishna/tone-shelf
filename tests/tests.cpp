@@ -42,6 +42,15 @@ static double loud (const Buf& o, double fs)   // K-weighted
 { double e = 0; for (int c = 0; c < 2; ++c) { fo::Biquad h, s; h.set (fo::Biquad::HP, 60, .5, 0, fs); s.set (fo::Biquad::HighShelf, 1700, .7, 4, fs); for (int i = 0; i < o.getNumSamples(); ++i) { const double v = s (h (o.getSample (c, i))); e += v * v; } } return 10 * std::log10 (e / 2 / o.getNumSamples() + 1e-20); }
 static float worstStep (const Buf& o, int a, int b) { float m = 0; for (int i = a; i < b; ++i) m = jmax (m, std::abs (o.getSample (0, i) - 2 * o.getSample (0, i - 1) + o.getSample (0, i - 2))); return m; }
 
+static bool press (Component& c, const String& text)
+{ if (auto* b = dynamic_cast<TextButton*> (&c); b != nullptr && b->getButtonText() == text) { b->onClick(); return true; } for (auto* k : c.getChildren()) if (press (*k, text)) return true; return false; }
+static EqListener hear (const Buf& o, double fs)
+{
+    EqListener e; e.clear(); const int n = (int) eqWindow (fs), last = o.getNumChannels() - 1;
+    for (int i = 0; i + n <= o.getNumSamples(); i += n / 4) e.add (eqSpectrum ({ o.getReadPointer (0, i), o.getReadPointer (0, i) + n }, { o.getReadPointer (last, i), o.getReadPointer (last, i) + n }, fs), n / 4 / fs);
+    return e;
+}
+
 static int updateTest()
 {
     SharedResourcePointer<Updater> u; auto wait = [&] { for (int i = 0; i < 1200; ++i) { MessageManager::getInstance()->runDispatchLoopUntil (50); const auto s = u->status().state; if (s != Updater::Checking && s != Updater::Installing) break; } };
@@ -62,6 +71,12 @@ int main (int argc, char** argv)
             MessageManager::getInstance()->runDispatchLoopUntil (150);
             if (argc > 3 && String (argv[3]) == "help")
                 for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Help") b->onClick();
+            if (argc > 3 && String (argv[3]) == "eq")   // untouched, halfway through listening, and after it plus one word
+            {
+                press (*e, "EQ"); const Buf s = guitar (fs, false); p.setPlayConfigDetails (2, 2, fs, 512); p.prepareToPlay (fs, 512); int at = 0;
+                auto jam = [&] (double seconds) { MidiBuffer m; const auto end = Time::getMillisecondCounterHiRes() + seconds * 1000; while (Time::getMillisecondCounterHiRes() < end) { Buf b (2, 512); for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, s, 0, at, 512); at = (at + 512) % (s.getNumSamples() - 1024); p.processBlock (b, m); MessageManager::getInstance()->runDispatchLoopUntil (9); } };
+                if (a > 0) { press (*e, "Listen"); jam (a == 1 ? 9.5 : 4); } if (a == 1) { press (*e, "Harsh"); jam (0.5); }
+            }
             if (argc > 3 && String (argv[3]) == "tuner" && a < 2)   // with the tuner open on a slightly flat A2
             {
                 for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Tuner") b->onClick();
@@ -110,11 +125,56 @@ int main (int argc, char** argv)
         check (std::abs (hz - 110) < 1 && o.getMagnitude (4800, 40000) == 0, "tuning in the plugin: heard " + String (hz, 1) + " Hz, output muted"); p.tuning = false;
         const Buf back = play (p, s, fs, 256); check (back.getMagnitude (4800, 20000) > 0.01f, "sound returns after tuning");
     }
+    { // EQ: the sound
+        Random r (3); Buf noise (2, (int) fs * 2); for (int c = 0; c < 2; ++c) for (int i = 0; i < noise.getNumSamples(); ++i) noise.setSample (c, i, 0.1f * (r.nextFloat() - 0.5f));
+        auto run = [&] (EqSettings s, Buf b, std::function<void (int, EqSettings&)> each = {}) { Eq q; q.prepare (fs); for (int i = 0; i < b.getNumSamples(); i += 480) { if (each) each (i, s); q.process (b.getWritePointer (0, i), b.getWritePointer (1, i), 480, s); } return b; };
+        auto apart = [] (const Buf& a, const Buf& b) { float m = 0; for (int c = 0; c < 2; ++c) for (int i = 0; i < a.getNumSamples(); ++i) m = jmax (m, std::abs (a.getSample (c, i) - b.getSample (c, i))); return m; };
+        EqSettings s; s.gain[1] = -6; check (apart (run (s, noise), noise) == 0, "EQ off: the sound passes through untouched");
+        s = {}; s.on = true; check (apart (run (s, noise), noise) < 1e-6f, "EQ on but flat: no change");
+        s.lowCut = 90; s.highCut = 7000; s.gain = { 5, -6, 3, -4, 6 }; EqCurve c; c.set (s, fs); c.switchCuts (s); double worst = 0;
+        for (double f : { 50.0, 130.0, 300.0, 800.0, 2500.0, 5500.0, 11000.0 })
+        { Buf t (2, (int) fs); for (int k = 0; k < 2; ++k) for (int i = 0; i < t.getNumSamples(); ++i) t.setSample (k, i, 0.05f * (float) std::sin (2 * MathConstants<double>::pi * f * i / fs)); const double got = 20 * std::log10 (run (s, t).getRMSLevel (1, 24000, 24000) / t.getRMSLevel (1, 24000, 24000)); worst = jmax (worst, std::abs (got - c.db (f, fs) - 20 * std::log10 (c.levelMatch (fs)))); }
+        check (worst < 0.05, "EQ: the drawn curve is what you hear, within " + String (worst, 3) + " dB");
+        Buf tone (2, (int) fs * 2); for (int k = 0; k < 2; ++k) for (int i = 0; i < tone.getNumSamples(); ++i) tone.setSample (k, i, 0.1f * (float) std::sin (2 * MathConstants<double>::pi * 110 * i / fs));
+        EqSettings wild = s; wild.gain = { -12, 12, -12, 12, -12 }; wild.freq[1] = 450; wild.lowCut = lowCutOff; wild.highCut = highCutOff;
+        const Buf jump = run (s, tone, [&] (int i, EqSettings& n) { const int k = i / 9600; n = k % 3 == 1 ? wild : s; n.on = k % 3 != 2; }); const float click = worstStep (jump, 2, jump.getNumSamples()), still = worstStep (tone, 2, tone.getNumSamples());
+        check (click < still * 4 + 0.002f, "EQ: switching and moving everything at once: step " + String (click, 5) + " against " + String (still, 5) + " in the plain tone");
+        double off = 0; for (size_t a = 0; a < 3; ++a) for (float n : { -8.0f, 8.0f }) { p.selectArtist (a); p.applySound (a, lib->sounds[a][0]); p.setEq (a, {}); const double l = loud (play (p, clean, fs, 256), fs); EqSettings q; q.on = true; q.gain = { n / 2, n, 0, n, 0 }; p.setEq (a, q); off = jmax (off, std::abs (loud (play (p, clean, fs, 256), fs) - l)); p.setEq (a, {}); }
+        check (off < 2, "EQ: strong settings change the loudness by at most " + String (off, 1) + " dB");
+    }
+    { // EQ: the guide. Spoil a sound in a known way; the suggestion must move against it, and applying it must bring the balance back.
+        p.selectArtist (1); p.applySound (1, lib->sounds[1][0]); const Buf good = play (p, clean, fs, 256); const auto base = hear (good, fs).suggest (Alone); double strongest = 0;
+        for (size_t a = 0; a < artists().size(); ++a) for (auto& s : lib->sounds[a]) { p.selectArtist (a); p.applySound (a, s); const auto e = hear (play (p, s.name.contains ("Heavy") ? heavy : clean, fs, 256), fs).suggest (WithBand); for (float n : e.gain) strongest = jmax (strongest, (double) std::abs (n)); }
+        check (strongest <= 6, "guide: on every sound it stays within limits, at most " + String (strongest, 1) + " dB");
+        for (size_t b = 0; b < eqBands; ++b) for (float n : { 9.0f, -9.0f })
+        {
+            Buf bad = good; for (int c = 0; c < 2; ++c) { fo::Biquad q; q.set (eqBand[b].type, eqBand[b].freq, eqBand[b].q, n, fs); auto* x = bad.getWritePointer (c); for (int i = 0; i < bad.getNumSamples(); ++i) x[i] = 0.3f * q (x[i]); }
+            const auto e = hear (bad, fs).suggest (Alone); EqCurve k, k0; k.set (e, fs); k0.set (base, fs); const double f = b == 0 ? 80 : b == 4 ? 8000 : eqBand[b].freq, move = k.db (f, fs) - k0.db (f, fs);
+            check (move * n < 0 && std::abs (move) >= 1, "guide: " + String (n > 0 ? eqBand[b].tooMuch : eqBand[b].tooLittle) + " by 9 dB, answers with " + String (move, 1) + " dB more than before");
+        }
+        EqListener quiet; quiet.clear(); EqSpectrum s; s.fill (-100); check (! quiet.add (s, 1) && quiet.progress() == 0, "guide: silence does not count as playing");
+        const auto hi = hear (good, fs).suggest (Alone); Buf again (2, good.getNumSamples()); again.makeCopyOf (good); again.applyGain (0.2f); const auto lo2 = hear (again, fs).suggest (Alone); check (hi == lo2, "guide: playing louder or softer gives the same answer");
+        for (auto& f : eqFixes) { EqSettings e; int n = 0; while (applyFix (e, f) && n < 20) ++n; bool ok = n > 2 && n < 10 && e.on; for (float g : e.gain) ok = ok && std::abs (g) <= eqFixLimit; check (ok, "guide: " + String (f.name) + " stops after " + String (n) + " presses"); }
+    }
+    { // EQ: memory
+        auto &one = lib->sounds[0][0], &two = lib->sounds[0][1]; EqSettings a; a.on = true; a.gain[2] = -3; a.freq[3] = 3000; a.highCut = 9000; EqSettings b; b.on = true; b.gain[0] = 2;
+        auto same = [] (const EqSettings& x, const EqSettings& y) { bool ok = x.on == y.on && std::abs (x.lowCut - y.lowCut) < 1 && std::abs (x.highCut / y.highCut - 1) < 0.001f; for (size_t i = 0; i < eqBands; ++i) ok = ok && std::abs (x.gain[i] - y.gain[i]) < 0.01f && std::abs (x.freq[i] / y.freq[i] - 1) < 0.001f; return ok; };
+        p.applySound (0, one); p.setEq (0, a); p.applySound (0, one); const bool kept = same (p.eq (0), a); p.applySound (0, two); const bool fresh = same (p.eq (0), {}); p.setEq (0, b); p.applySound (0, one);
+        check (kept && fresh && same (p.eq (0), a), "every sound remembers its own EQ, and Reset leaves it alone");
+        MemoryBlock m; p.getStateInformation (m); std::unique_ptr<AudioProcessor> b2 (createPluginFilter()); auto& q = dynamic_cast<Processor&> (*b2); q.setStateInformation (m.getData(), (int) m.getSize()); const bool now = same (q.eq (0), a); q.applySound (0, two);
+        check (now && same (q.eq (0), b), "a project keeps the EQ of all sounds");
+        // a project saved before there was an EQ
+        auto x = AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); for (auto* c = x->getFirstChildElement(); c != nullptr;) { auto* next = c->getNextElement(); if (c->hasTagName ("EQ") || c->getStringAttribute ("id").contains (".eq")) x->removeChildElement (c, true); c = next; }
+        MemoryBlock old; AudioProcessor::copyXmlToBinary (*x, old); q.setStateInformation (old.getData(), (int) old.getSize()); const bool flat = same (q.eq (0), {}); q.applySound (0, one); q.applySound (0, two); check (flat && same (q.eq (0), {}), "projects from older versions open with the EQ off");
+        p.setEq (0, {});
+    }
     { // help
         int silent = 0; auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
         for (size_t a = 0; a < artists().size(); ++a)
         {
             for (auto& d : artists()[a].params) need (a, d.id);
+            for (auto* id : { "eqOn", "eqLowCut", "eqHighCut", "eqListen", "eqWords", "eqDots" }) need (a, id);
+            for (auto& b : eqBand) need (a, b.id);
             for (auto& row : artists()[a].rows) for (auto& s : row) { if (s.switchId == nullptr) need (a, s.title); for (auto* k : s.knobs) need (a, k); }
             for (auto& h : artists()[a].help) { bool used = false; for (auto& d : artists()[a].params) used = used || String (d.id) == h.first; for (auto& row : artists()[a].rows) for (auto& s : row) used = used || String (s.title) == h.first; if (! used) { ++silent; std::cout << "     help for nothing: " << h.first << std::endl; } }
         }
