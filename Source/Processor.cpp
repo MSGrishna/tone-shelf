@@ -45,8 +45,8 @@ static APVTS::ParameterLayout layout()
         for (auto& b : eqBand) addNumber (l, id (b.id), name + b.name, -eqMaxGain, eqMaxGain, 0, " dB");
         for (auto& b : eqBand) addHz (l, id (b.freqId), name + b.name + " Frequency", b.lo, b.hi, b.freq);
     };
-    // Host programs may know a control by its position, so new ones only ever go at the end. The EQ came after the first three artists.
-    constexpr size_t old = 3; for (size_t a = 0; a < old; ++a) knobs (a);
+    // Host programs may know a control by its position, so new ones only ever go at the end. The EQ came after the first four artists.
+    constexpr size_t old = 4; for (size_t a = 0; a < old; ++a) knobs (a);
     for (size_t a = 0; a < old; ++a) eq (a);
     for (size_t a = old; a < artists().size(); ++a) { knobs (a); eq (a); }
     return l;

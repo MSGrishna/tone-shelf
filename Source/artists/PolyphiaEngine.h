@@ -245,9 +245,9 @@ private:
 class Shifter
 {
 public:
-    void prepare (double f)
+    void prepare (double f, double grainSeconds = 0.045)     // shorter grains lag less but track low notes less smoothly
     {
-        fs = f; d.prepare ((int) (fs * 0.16)); grain = (int) (fs * 0.045); xf = (int) (fs * 0.009); base = (float) (fs * 0.002);
+        fs = f; d.prepare ((int) (fs * 0.16)); grain = (int) (fs * grainSeconds); xf = (int) (fs * 0.009); base = (float) (fs * 0.002);
         range = (int) (fs * 0.0135); reset();
     }
     void reset() { d.clear(); cur = old = start(); age = 0; fade = 0; }
