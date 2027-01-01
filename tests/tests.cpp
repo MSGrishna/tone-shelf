@@ -110,6 +110,11 @@ int main (int argc, char** argv)
         check (std::abs (hz - 110) < 1 && o.getMagnitude (4800, 40000) == 0, "tuning in the plugin: heard " + String (hz, 1) + " Hz, output muted"); p.tuning = false;
         const Buf back = play (p, s, fs, 256); check (back.getMagnitude (4800, 20000) > 0.01f, "sound returns after tuning");
     }
+    { // a project from before Billy Talent opens that tab on the engine's defaults under the first sound's name, so the two must match
+        size_t a = 0; while (String (artists()[a].id) != "billy-talent") ++a;
+        int off = 0; for (auto& d : artists()[a].params) if (const auto it = lib->sounds[a][0].values.find (d.id); it != lib->sounds[a][0].values.end() && std::abs (it->second - d.def) > 0.001f) ++off;
+        check (off == 0, "Billy Talent's default knobs are its first sound");
+    }
     { // help
         int silent = 0; auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
         for (size_t a = 0; a < artists().size(); ++a)
