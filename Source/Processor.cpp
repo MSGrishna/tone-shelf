@@ -118,5 +118,7 @@ void Processor::setStateInformation (const void* d, int n)
         for (size_t a = 0; a < slots.size(); ++a) if (const Identifier id ("sound." + String (artists()[a].id)); v.hasProperty (id)) slots[a].sound = v[id].toString();
     }
     state.replaceState (v);
+    // a project from before an artist was added starts that artist on its first sound
+    const auto lib = updater->library(); for (size_t a = 0; a < slots.size(); ++a) if (! v.hasProperty (Identifier ("sound." + String (artists()[a].id)))) applySound (a, lib->sounds[a][0]);
 }
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Processor(); }
