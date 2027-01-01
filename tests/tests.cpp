@@ -95,6 +95,13 @@ int main (int argc, char** argv)
         MemoryBlock m; p.getStateInformation (m); std::unique_ptr<AudioProcessor> b2 (createPluginFilter()); auto& q = dynamic_cast<Processor&> (*b2); q.setStateInformation (m.getData(), (int) m.getSize()); bool same = true;
         for (auto* x : p.getParameters()) { auto* y = q.state.getParameter (dynamic_cast<RangedAudioParameter*> (x)->paramID); if (std::abs (x->getValue() - y->getValue()) > 1e-5f) { same = false; std::cout << x->getName (60) << std::endl; } }
         check (same && q.artist() == 1 && q.soundName (1) == lib->sounds[1][2].name && q.soundName (2) == lib->sounds[2][4].name && q.scale == 1.3f, "saving and reopening keeps everything");
+        { // the same project as saved before the last artist was added
+            const size_t n = artists().size() - 1; const String id (artists()[n].id); auto x = AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); x->removeAttribute ("sound." + id);
+            for (auto* c = x->getFirstChildElement(); c != nullptr;) { auto* next = c->getNextElement(); if (c->getStringAttribute ("id").startsWith (id + ".")) x->removeChildElement (c, true); c = next; }
+            MemoryBlock old; AudioProcessor::copyXmlToBinary (*x, old); q.applySound (n, lib->sounds[n].back()); q.setStateInformation (old.getData(), (int) old.getSize()); bool first = q.soundName (n) == lib->sounds[n][0].name;
+            for (auto& v : lib->sounds[n][0].values) { auto* y = q.state.getParameter (Processor::paramId (n, v.first.toRawUTF8())); first = first && std::abs (y->getValue() - y->convertTo0to1 (v.second)) < 1e-4f; }
+            check (first && q.artist() == 1, "an older project opens, with the new artist on its first sound");
+        }
         q.setStateInformation ("garbage", 7); check (q.artist() == 1, "a damaged state is ignored"); p.state.getParameter ("thick")->setValueNotifyingHost (0);
     }
     { // thicken

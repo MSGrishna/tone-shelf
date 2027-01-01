@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 3,
+  "revision": 4,
   "artists": {
     "jack-garratt": [
       { "name": "Weathered",
@@ -159,6 +159,36 @@
         "note": "Treble booster into a wide-open Normal input: singing, vocal sustain. Solos and harmonies.",
         "reference": "Brian May (Queen)",
         "values": { "boostOn": 1, "boost": 0.62, "channel": 0, "normal": 0.9, "cut": 0.45, "master": 0.95, "revLevel": 0.15, "output": -12.6 } }
+    ],
+    "architects": [
+      { "name": "Grind Heavy",
+        "note": "Dry, punchy and dark for fast, low-tuned riffs and palm mutes. Bridge humbucker.",
+        "reference": "Doomsday, Hereafter",
+        "values": { "tight": 0.5, "gain": 0.42, "low": 0.58, "mid": 0.52, "high": 0.5, "output": -4.6 } },
+      { "name": "Crushing Heavy",
+        "note": "Deep and saturated, for slow breakdowns and big ringing chords in the lowest tunings.",
+        "reference": "Gravedigger, A Match Made in Heaven",
+        "values": { "tight": 0.35, "drive": 0.15, "level": 0.55, "ampType": 2, "gain": 0.42, "low": 0.58, "mid": 0.42, "high": 0.52, "resonance": 0.7, "output": -5.6 } },
+      { "name": "Octave Heavy",
+        "note": "Adds a screaming octave above. Single-note riffs with bends, bridge humbucker.",
+        "reference": "Black Lungs",
+        "values": { "octOn": 1, "octMix": 0.7, "tight": 0.45, "gain": 0.45, "low": 0.58, "mid": 0.55, "high": 0.45, "output": -5.6 } },
+      { "name": "Fuzz Heavy",
+        "note": "Rough and blown out. Simple riffs and held power chords.",
+        "reference": "The Sky, the Earth & All Between",
+        "values": { "driveType": 1, "tight": 0.3, "drive": 0.45, "tone": 0.5, "level": 0.5, "gain": 0.2, "low": 0.55, "mid": 0.6, "high": 0.48, "output": -3.0 } },
+      { "name": "Flutter Lead",
+        "note": "Echoes melt into the distortion. Slow, high melodies.",
+        "reference": "Dead Butterflies solo",
+        "values": { "tight": 0.5, "echoOn": 1, "echoMix": 0.6, "echoRepeat": 0.5, "gain": 0.4, "low": 0.45, "mid": 0.62, "high": 0.46, "padOn": 1, "padMix": 0.35, "padSize": 0.65, "output": -7.9 } },
+      { "name": "Cold Clean",
+        "note": "Clear, with wide echoes. Picked chords and quiet verses.",
+        "reference": "",
+        "values": { "driveOn": 0, "ampType": 0, "gain": 0.5, "high": 0.55, "cabType": 1, "delayOn": 1, "delayMix": 0.3, "delayRepeat": 0.4, "padOn": 1, "padMix": 0.28, "padSize": 0.6, "output": 2.6 } },
+      { "name": "Ghost Pad",
+        "note": "Notes fade in and hang like a keyboard. Hold chords and let them ring.",
+        "reference": "Tom Searle's ambient layers",
+        "values": { "driveOn": 0, "ampType": 0, "gain": 0.5, "high": 0.48, "cabType": 1, "delayOn": 1, "delayMix": 0.4, "delayRepeat": 0.55, "padOn": 1, "padMix": 0.85, "padSize": 0.9, "shimmer": 0.4, "swell": 0.5, "output": 7.5 } }
     ]
   }
 }

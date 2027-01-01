@@ -9,6 +9,7 @@ One guitar plugin with a shelf of artist-inspired sounds and a classic amp. Pick
 | Avralize (*liminal*) | Snap Clean, Thump Clean, Groove Crunch, Tight Heavy, Wide Heavy, Pulse Heavy, Solo Lead, Tape Haze |
 | Plini | Glass Clean, Dream Clean, Mellow Lead, Soaring Lead, Triple Octave Lead, Heavy Octave Fuzz, Clear Heavy |
 | VOX AC30 (the amp) | Chime Clean, Warm Normal, Linked Breakup, Dotted Echo, Echo Twang, Tremolo Sway, Cranked Crunch, Boosted Lead |
+| Architects | Grind Heavy, Crushing Heavy, Octave Heavy, Fuzz Heavy, Flutter Lead, Cold Clean, Ghost Pad |
 
 These are general tones with a song or rig as a pointer, except "Weathered" and "Falling", which aim at the songs. Every knob position is an estimate; none was matched against a recording. Unofficial, and not connected with any artist or gear maker.
 
