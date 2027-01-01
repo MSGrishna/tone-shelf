@@ -230,7 +230,7 @@ struct HelpView : Component
     {
         auto& cards = page.cards; cards.clear();
         cards.push_back ({ "THE WINDOW", "Signal runs from the top left to the bottom right. A dot beside a section's name turns it on or off. Hold the pointer over any control for a short explanation.", {
-            { "Artist tabs", "Each artist has its own amps, effects and sounds, and keeps its own settings while you switch." }, { "Sound menu", "Ready-made tones to start from. The song named under it is a pointer, not a copy." },
+            { "Artist tabs", "Each artist or amp has its own controls, effects and sounds, and keeps its own settings while you switch." }, { "Sound menu", "Ready-made tones to start from. The song named under it is a pointer, not a copy." },
             { "Reset", "Puts every knob back to the selected sound." }, { "Tuner", "Tunes the guitar. The output is muted until you close it, unless you turn that off." },
             { "Updates", "Looks for new sounds and versions. It says so when one is ready to install." },
             { "IN meter", "Your guitar. Hard strums should reach the shaded band." }, { "OUT meter", "The finished sound. Red means too loud: lower OUTPUT." }, { "HUMBUCKER", helpFor (a, "*humbucker") },

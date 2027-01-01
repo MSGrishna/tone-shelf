@@ -2,10 +2,11 @@
 #include "artists/Polyphia.h"
 #include "artists/Avralize.h"
 #include "artists/Plini.h"
+#include "artists/Ac30.h"
 
 const std::vector<Artist>& artists()
 {
-    static const std::vector<Artist> all { jackGarratt(), polyphia(), avralize(), plini() };   // append only
+    static const std::vector<Artist> all { jackGarratt(), polyphia(), avralize(), plini(), ac30() };   // append only
     return all;
 }
 
