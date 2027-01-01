@@ -11,6 +11,13 @@ static void addNumber (APVTS::ParameterLayout& l, const String& id, const String
         .withStringFromValueFunction ([pc, unit] (float v, int) { return pc ? String (roundToInt (v * 100)) + "%" : String (v, 1) + unit; })
         .withValueFromStringFunction ([pc] (const String& t) { return t.getFloatValue() * (pc ? 0.01f : 1.0f); })));
 }
+static void addHz (APVTS::ParameterLayout& l, const String& id, const String& name, float lo, float hi, float def, float off = 0)
+{
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID (id, 1), name, NormalisableRange<float> (lo, hi,
+            [] (float a, float b, float t) { return a * std::pow (b / a, t); }, [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); }, [] (float a, float b, float v) { return jlimit (a, b, v); }), def, AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([off] (float v, int) { return off > 0 && std::abs (v / off - 1) < 0.003f ? String ("Off") : v < 1000 ? String (roundToInt (v)) + " Hz" : String (v / 1000, 1) + " kHz"; })
+        .withValueFromStringFunction ([off] (const String& t) { return off > 0 && t.trim().equalsIgnoreCase ("off") ? off : t.getFloatValue() * (t.containsIgnoreCase ("k") ? 1000.0f : 1.0f); })));
+}
 static APVTS::ParameterLayout layout()
 {
     APVTS::ParameterLayout l; const Shared d;
@@ -21,16 +28,29 @@ static APVTS::ParameterLayout layout()
     addNumber (l, "input", "Input", -24, 24, d.input, " dB"); addNumber (l, "gate", "Gate Threshold", -90, -30, d.gate, " dB");
     l.add (std::make_unique<AudioParameterChoice> (ParameterID ("humbucker", 1), "Humbucker Input", StringArray { "Off", "On" }, 0));
     addNumber (l, "tempo", "Free Tempo", 50, 200, 120, " bpm");
-    for (size_t a = 0; a < artists().size(); ++a)
+    auto knobs = [&l] (size_t a)
+    {
         for (auto& p : artists()[a].params)
         {
             const String id = Processor::paramId (a, p.id), name = String (artists()[a].name) + ": " + p.name;
             if (p.kind == ParamDef::Number) addNumber (l, id, name, p.lo, p.hi, p.def, p.unit);
             else l.add (std::make_unique<AudioParameterChoice> (ParameterID (id, 1), name, p.items, roundToInt (p.def)));
         }
-    // Shared by every artist. New parameters go at the end: some hosts know them by position.
+    };
+    auto eq = [&l] (size_t a)
+    {
+        const String name = String (artists()[a].name) + ": EQ "; auto id = [a] (const char* k) { return Processor::paramId (a, k); };
+        l.add (std::make_unique<AudioParameterChoice> (ParameterID (id ("eqOn"), 1), name + "On", StringArray { "Off", "On" }, 0));
+        addHz (l, id ("eqLowCut"), name + "Low Cut", lowCutOff, 300, lowCutOff, lowCutOff); addHz (l, id ("eqHighCut"), name + "High Cut", 2000, highCutOff, highCutOff, highCutOff);
+        for (auto& b : eqBand) addNumber (l, id (b.id), name + b.name, -eqMaxGain, eqMaxGain, 0, " dB");
+        for (auto& b : eqBand) addHz (l, id (b.freqId), name + b.name + " Frequency", b.lo, b.hi, b.freq);
+    };
+    // Host programs may know a control by its position, so new ones only ever go at the end. Thicken and the EQ came after the first six artists.
+    constexpr size_t old = 6; for (size_t a = 0; a < old; ++a) knobs (a);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID ("thick", 1), "Thicken", StringArray { "Off", "On" }, 0));
     addNumber (l, "thickDouble", "Thicken Double", 0, 1, 1, "%"); addNumber (l, "thickBass", "Thicken Bass", 0, 1, 0.5f, "%");
+    for (size_t a = 0; a < old; ++a) eq (a);
+    for (size_t a = old; a < artists().size(); ++a) { knobs (a); eq (a); }
     return l;
 }
 
@@ -45,6 +65,8 @@ Processor::Processor() : AudioProcessor (BusesProperties().withInput ("Input", A
     {
         Slot s; s.engine = artists()[a].makeEngine(); s.second = artists()[a].makeEngine(); s.values.resize (artists()[a].params.size());
         for (auto& p : artists()[a].params) s.raw.push_back (state.getRawParameterValue (paramId (a, p.id)));
+        size_t k = 0; for (auto* id : { "eqOn", "eqLowCut", "eqHighCut" }) s.rawEq[k++] = state.getRawParameterValue (paramId (a, id));
+        for (auto& b : eqBand) { s.rawEq[k] = state.getRawParameterValue (paramId (a, b.id)); s.rawEq[eqBands + k++] = state.getRawParameterValue (paramId (a, b.freqId)); }
         slots.push_back (std::move (s)); applySound (a, lib->sounds[a][0]);
     }
 }
@@ -52,9 +74,27 @@ Processor::Processor() : AudioProcessor (BusesProperties().withInput ("Input", A
 size_t Processor::artist() const { return (size_t) jlimit (0, (int) slots.size() - 1, roundToInt (rawArtist->load())); }
 void Processor::selectArtist (size_t a) { auto* p = state.getParameter ("artist"); p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 ((float) a)); p->endChangeGesture(); }
 String Processor::soundName (size_t a) const { const ScopedLock l (names); return slots[a].sound; }
+EqSettings Processor::eq (size_t a) const
+{
+    auto& r = slots[a].rawEq; EqSettings e; e.on = r[0]->load() > 0.5f; e.lowCut = r[1]->load(); e.highCut = r[2]->load();
+    for (size_t i = 0; i < eqBands; ++i) { e.gain[i] = r[3 + i]->load(); e.freq[i] = r[3 + eqBands + i]->load(); }
+    return e;
+}
+void Processor::setEq (size_t a, const EqSettings& e)
+{
+    auto set = [&] (const char* id, float v) { auto* q = state.getParameter (paramId (a, id)); const float t = q->convertTo0to1 (v); if (t == q->getValue()) return; q->beginChangeGesture(); q->setValueNotifyingHost (t); q->endChangeGesture(); };
+    set ("eqLowCut", e.lowCut); set ("eqHighCut", e.highCut); for (size_t i = 0; i < eqBands; ++i) { set (eqBand[i].id, e.gain[i]); set (eqBand[i].freqId, e.freq[i]); } set ("eqOn", e.on ? 1.0f : 0.0f);
+}
 void Processor::applySound (size_t a, const Preset& s)
 {
-    { const ScopedLock l (names); slots[a].sound = s.name; }
+    // Every sound remembers its own EQ. Loading the same sound again leaves the EQ alone.
+    EqSettings next = eq (a);
+    {
+        const ScopedLock l (names); auto& t = slots[a];
+        if (t.sound != s.name) { if (t.sound.isNotEmpty()) t.eqOf[t.sound] = next; const auto it = t.eqOf.find (s.name); next = it == t.eqOf.end() ? EqSettings() : it->second; t.eqOf.erase (s.name); }
+        t.sound = s.name;
+    }
+    setEq (a, next);
     for (auto& d : artists()[a].params)
     {
         const auto it = s.values.find (d.id); auto* q = state.getParameter (paramId (a, d.id));
@@ -67,8 +107,8 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& b) const
     const auto in = b.getMainInputChannelSet(), out = b.getMainOutputChannelSet(); const auto m = AudioChannelSet::mono(), s = AudioChannelSet::stereo();
     return (in == m && (out == m || out == s)) || (in == s && out == s);
 }
-void Processor::prepareToPlay (double sr, int) { for (auto& s : slots) { s.engine->prepare (sr); s.second->prepare (sr); } thicken.prepare (sr); fadeStep = (float) (1 / (0.008 * sr)); playing = artist(); fade = 1; prepared = true; }
-void Processor::reset() { if (! prepared) return; for (auto& s : slots) { s.engine->reset(); s.second->reset(); } thicken.reset(); }
+void Processor::prepareToPlay (double sr, int) { for (auto& s : slots) { s.engine->prepare (sr); s.second->prepare (sr); s.eq.prepare (sr); } thicken.prepare (sr); fadeStep = (float) (1 / (0.008 * sr)); playing = artist(); fade = 1; prepared = true; }
+void Processor::reset() { if (! prepared) return; for (auto& s : slots) { s.engine->reset(); s.second->reset(); s.eq.reset(); } thicken.reset(); }
 
 // One artist's rig. With Thicken on, a second copy of it plays the second take.
 std::array<float, 2> Processor::run (Slot& s, const float* inL, const float* inR, float* l, float* r, int n, const Shared& sh, Tempo t)
@@ -114,12 +154,14 @@ void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
         const int m = fade == target ? n - i : jlimit (1, n - i, (int) std::ceil (std::abs (target - fade) / fadeStep));
         auto& s = slots[playing]; for (size_t k = 0; k < s.raw.size(); ++k) s.values[k] = s.raw[k]->load();
         float* l = b.getWritePointer (0, i); float* r = nOut > 1 ? b.getWritePointer (1, i) : nullptr;
-        const auto pk = run (s, l, nIn > 1 ? b.getReadPointer (1, i) : nullptr, l, r, m, sh, t);
+        auto pk = run (s, l, nIn > 1 ? b.getReadPointer (1, i) : nullptr, l, r, m, sh, t);
+        if (listening.load()) for (int k = 0; k < m; ++k) { heard[0].push (l[k]); heard[1].push (r ? r[k] : l[k]); }
+        if (const float out = s.eq.process (l, r, m, eq (playing)); out >= 0) pk[1] = out;
         for (size_t k = 0; k < 2; ++k) if (pk[k] > level[k].load()) level[k] = pk[k];
         if (fade != target)
             for (int k = 0; k < m; ++k) { fade += jlimit (-fadeStep, fadeStep, target - fade); l[k] *= fade; if (r) r[k] *= fade; }
         if (std::abs (target - fade) < 1e-5f) fade = target;
-        if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); slots[playing].second->reset(); thicken.reset(); }
+        if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); slots[playing].second->reset(); slots[playing].eq.reset(); thicken.reset(); }
         i += m; t.ppq += m * t.bpm / 60.0 / getSampleRate();
     }
     const float open = tune && tunerMutes.load() && ! isNonRealtime() ? 0.0f : 1.0f;    // never silences a render
@@ -132,6 +174,15 @@ void Processor::getStateInformation (MemoryBlock& m)
 {
     auto v = state.copyState(); v.setProperty ("scale", scale.load(), nullptr); v.setProperty ("version", TS_VERSION, nullptr);
     for (size_t a = 0; a < slots.size(); ++a) v.setProperty (Identifier ("sound." + String (artists()[a].id)), soundName (a), nullptr);
+    {
+        const ScopedLock l (names);
+        for (size_t a = 0; a < slots.size(); ++a) for (auto& [sound, e] : slots[a].eqOf) if (e != EqSettings())
+        {
+            ValueTree t ("EQ"); t.setProperty ("artist", artists()[a].id, nullptr); t.setProperty ("sound", sound, nullptr); t.setProperty ("on", e.on, nullptr); t.setProperty ("lowCut", e.lowCut, nullptr); t.setProperty ("highCut", e.highCut, nullptr);
+            for (size_t i = 0; i < eqBands; ++i) { t.setProperty (eqBand[i].id, e.gain[i], nullptr); t.setProperty (eqBand[i].freqId, e.freq[i], nullptr); }
+            v.appendChild (t, nullptr);
+        }
+    }
     if (auto x = v.createXml()) copyXmlToBinary (*x, m);
 }
 void Processor::setStateInformation (const void* d, int n)
@@ -141,6 +192,15 @@ void Processor::setStateInformation (const void* d, int n)
     {
         const ScopedLock l (names);
         for (size_t a = 0; a < slots.size(); ++a) if (const Identifier id ("sound." + String (artists()[a].id)); v.hasProperty (id)) slots[a].sound = v[id].toString();
+        for (auto& s : slots) s.eqOf.clear();
+        for (int k = v.getNumChildren(); --k >= 0;) if (const auto t = v.getChild (k); t.hasType ("EQ"))
+        {
+            EqSettings e; auto num = [&t] (const char* id, float lo, float hi, float def) { const float x = t.getProperty (id, def); return std::isfinite (x) ? jlimit (lo, hi, x) : def; };
+            e.on = t["on"]; e.lowCut = num ("lowCut", lowCutOff, 300, lowCutOff); e.highCut = num ("highCut", 2000, highCutOff, highCutOff);
+            for (size_t i = 0; i < eqBands; ++i) { auto& b = eqBand[i]; e.gain[i] = num (b.id, -eqMaxGain, eqMaxGain, 0); e.freq[i] = num (b.freqId, b.lo, b.hi, b.freq); }
+            for (size_t a = 0; a < slots.size(); ++a) if (t["artist"].toString() == artists()[a].id) slots[a].eqOf[t["sound"].toString()] = e;
+            v.removeChild (k, nullptr);
+        }
     }
     state.replaceState (v);
     // a project from before an artist was added starts that artist on its first sound

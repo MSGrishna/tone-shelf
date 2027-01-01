@@ -28,7 +28,8 @@ If the delay between playing and hearing is noticeable, run `pw-metadata -n sett
 - For heavy sounds use the bridge humbucker with HUMBUCKER off, and raise GATE if you hear hiss in the rests. For clean sounds on full humbuckers, turn HUMBUCKER on.
 - **Thicken**, at the bottom, is for playing alone. DOUBLE adds a second take of your playing through its own amp (you on the left, the take on the right), and BASS adds a bass guitar an octave under your lowest notes. It adds no delay to your own playing, works with every sound and is off by default. DOUBLE needs a stereo track, and roughly doubles the processor load.
 - **Help** explains every control of the selected artist. Holding the pointer over a control shows the same text.
-- **Tuner** sits next to Reset. It reads the dry guitar, shows any note down to the lowest seven-string tunings (A = 440 Hz) and mutes the output until you close it. In a DAW the track must be armed with monitoring on, so the plugin hears you.
+- **EQ** shapes the finished sound. Press Listen and play for 8 seconds, and it evens out what sticks out. Or press a word for what bothers you (Boomy, Muddy, Harsh and so on), or drag the dots. Switching EQ ON off and on compares at the same volume. Every sound remembers its own EQ. It starts switched off.
+- **Tuner** sits next to EQ. It reads the dry guitar, shows any note down to the lowest seven-string tunings (A = 440 Hz) and mutes the output until you close it. In a DAW the track must be armed with monitoring on, so the plugin hears you.
 - Tempo effects follow the DAW. The app has its own TEMPO knob.
 
 ## Updates
@@ -43,6 +44,6 @@ Pushing to `main` builds, tests and publishes a release by itself when one of th
 - **Sounds only:** edit `presets/presets.json` and raise `revision`. Controls left out of a sound use their default. If a sound uses a control that older versions lack, add `"needs": "1.2.0"` to it.
 - **Plugin:** raise `VERSION` in `CMakeLists.txt`. Say what is new in `NOTES.txt`.
 
-To add an artist, write an engine and a controls file with its help texts in `Source/artists`, add it at the end of `Source/Artists.cpp`, and add its sounds to `presets.json`. `Source/Processor.cpp` runs the engines, `Thicken.h` adds the second take and the bass, `Editor.cpp` draws the window and `Updater.cpp` handles updates. `tests/tests.cpp` checks all of it.
+To add an artist, write an engine and a controls file with its help texts in `Source/artists`, add it at the end of `Source/Artists.cpp`, and add its sounds to `presets.json`. `Source/Processor.cpp` runs the engines, `Thicken.h` adds the second take and the bass, `Eq.h` holds the EQ and the rules by which it sets itself, `Editor.cpp` draws the window and `Updater.cpp` handles updates. `tests/tests.cpp` checks all of it.
 
 Built with JUCE 7. Licensed under GPLv3.
