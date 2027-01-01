@@ -110,6 +110,14 @@ int main (int argc, char** argv)
         check (std::abs (hz - 110) < 1 && o.getMagnitude (4800, 40000) == 0, "tuning in the plugin: heard " + String (hz, 1) + " Hz, output muted"); p.tuning = false;
         const Buf back = play (p, s, fs, 256); check (back.getMagnitude (4800, 20000) > 0.01f, "sound returns after tuning");
     }
+    { // a project saved before the AC30 existed opens that tab with its first sound, not with settings that fit no name
+        MemoryBlock m; p.getStateInformation (m); auto x = AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); x->removeAttribute ("sound.ac30");
+        for (int i = x->getNumChildElements(); --i >= 0;) if (auto* c = x->getChildElement (i); c->getStringAttribute ("id").startsWith ("ac30.")) x->removeChildElement (c, true);
+        AudioProcessor::copyXmlToBinary (*x, m); std::unique_ptr<AudioProcessor> q (createPluginFilter()); auto& o = dynamic_cast<Processor&> (*q); o.setStateInformation (m.getData(), (int) m.getSize());
+        size_t a = 0; while (String (artists()[a].id) != "ac30") ++a; const auto& first = lib->sounds[a][0]; int off = 0;
+        for (auto& d : artists()[a].params) { const auto it = first.values.find (d.id); auto* k = o.state.getParameter (Processor::paramId (a, d.id)); if (std::abs (k->convertFrom0to1 (k->getValue()) - (it == first.values.end() ? d.def : it->second)) > 0.001f) ++off; }
+        check (off == 0 && o.soundName (a) == first.name, "a project from before the AC30 opens it with " + first.name);
+    }
     { // help
         int silent = 0; auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
         for (size_t a = 0; a < artists().size(); ++a)

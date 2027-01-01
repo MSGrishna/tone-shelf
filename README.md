@@ -1,14 +1,17 @@
 # Tone Shelf
 
-One guitar plugin with a shelf of artist-inspired sounds. Pick an artist, pick a sound, play. It runs in REAPER and other DAWs as a VST3, or on its own as an app, and it updates itself.
+One guitar plugin with a shelf of artist-inspired sounds and a classic amp. Pick an artist or the amp, pick a sound, play. It runs in REAPER and other DAWs as a VST3, or on its own as an app, and it updates itself.
 
 | Artist | Sounds |
 |---|---|
 | Jack Garratt (*Phase*) | Weathered, Falling, Direct Clean, Washed Out, Amp Breakup, Wall of Drive, Octave Lead, Off-Grid Pump |
 | Polyphia (*New Levels New Devils*) | Snap Clean, Wide Clean, Voice Lead, Breakup, Singing Lead, Heavy Riff |
 | Avralize (*liminal*) | Snap Clean, Thump Clean, Groove Crunch, Tight Heavy, Wide Heavy, Pulse Heavy, Solo Lead, Tape Haze |
+| VOX AC30 (the amp) | Chime Clean, Warm Normal, Linked Breakup, Dotted Echo, Echo Twang, Tremolo Sway, Cranked Crunch, Boosted Lead |
 
 These are general tones with a song or rig as a pointer, except "Weathered" and "Falling", which aim at the songs. Every knob position is an estimate; none was matched against a recording. Unofficial, and not connected with any artist or gear maker.
+
+The AC30 follows the real circuit: the Top Boost tone network is solved from its component values, and distortion starts in the output valves, which have no negative feedback. Valve behaviour and the speakers are approximations, not measurements of a real amp. VOX is a trademark of its owner.
 
 ## Install on Fedora (64-bit Intel/AMD, Fedora 40 or newer)
 1. Download `Tone-Shelf-Linux.zip` from the [latest release](https://github.com/MSGrishna/tone-shelf/releases/latest), unzip it, open a terminal in the `Tone Shelf` folder and run `./install.sh`. No root needed. It puts the plugin in `~/.vst3` and the app in your applications menu.
