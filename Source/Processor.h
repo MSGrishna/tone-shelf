@@ -2,6 +2,7 @@
 #include "Updater.h"
 #include "Tuner.h"
 #include "Eq.h"
+#include "Thicken.h"
 
 class Processor : public juce::AudioProcessor
 {
@@ -41,8 +42,10 @@ public:
     TunerFeed tuner; std::atomic<bool> tuning { false }, tunerMutes { true };   // not saved: tuning ends when the window closes
     std::array<AudioFeed<1 << 16>, 2> heard; std::atomic<bool> listening { false };                          // the sound before the EQ, while the EQ page is open
 private:
-    struct Slot { std::unique_ptr<ArtistEngine> engine; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; Eq eq; std::array<std::atomic<float>*, 3 + 2 * eqBands> rawEq; std::map<juce::String, EqSettings> eqOf; };   // eqOf: the EQ of the other sounds
+    struct Slot { std::unique_ptr<ArtistEngine> engine, second; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; Eq eq; std::array<std::atomic<float>*, 3 + 2 * eqBands> rawEq; std::map<juce::String, EqSettings> eqOf; };   // eqOf: the EQ of the other sounds
     std::vector<Slot> slots; juce::CriticalSection names;
-    std::atomic<float>*rawArtist, *rawInput, *rawGate, *rawHumbucker, *rawTempo;
+    std::atomic<float>*rawArtist, *rawInput, *rawGate, *rawHumbucker, *rawTempo, *rawThick, *rawDouble, *rawBass;
+    thick::Thicken thicken; bool thickWas = false, doubleWas = false;
+    std::array<float, 2> run (Slot&, const float* inL, const float* inR, float* l, float* r, int n, const Shared&, Tempo);
     size_t playing = 0; float fade = 1, fadeStep = 0.01f; float mute = 1; bool prepared = false;
 };

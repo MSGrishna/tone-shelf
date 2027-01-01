@@ -157,7 +157,7 @@ public:
         return m;
     }
     double progress() const { return std::min (1.0, heard / seconds); }
-    EqSettings suggest (EqGoal) const;
+    EqSettings suggest (EqGoal, bool bassAdded = false) const;   // bassAdded: Thicken plays a bass, whose lows are wanted
 private:
     EqSpectrum sum {}; double heard = 0;
 };
@@ -165,7 +165,7 @@ private:
 // Compares the long-term balance with what this plugin's own sounds have in common: a clean and a driven curve, or anything between the two,
 // whichever is closest, and leaning a little towards dark or bright to follow the sound. What still sticks out or is missing gets corrected,
 // partly and within limits.
-inline EqSettings EqListener::suggest (EqGoal goal) const
+inline EqSettings EqListener::suggest (EqGoal goal, bool bassAdded) const
 {
     // dB at 80 Hz and every half octave above. Averages of the sounds as played by the test guitar; the two goals are estimates on top.
     static constexpr double clean[]  = { -29.5, -26, -25.5, -24, -22, -19.5, -18, -16.5, -14.5, -14.5, -17.5, -22.5, -29.5, -39.5, -49.5 };
@@ -173,11 +173,11 @@ inline EqSettings EqListener::suggest (EqGoal goal) const
     static constexpr double band[]   = { -4, -3, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1, 1.5, 1.5, 1, 0, 0 };
     static constexpr double lead[]   = { -7, -4.5, -3.5, -2.5, -1.5, -0.5, 1, 1.5, 2, 2, 2, 1.5, 1, 0, 0 };
     auto at = [] (const double* t, size_t i) { const double x = std::min (13.999, std::max (0.0, ((double) i - 12) / 6)); const auto k = (size_t) x; return t[k] + (x - (double) k) * (t[k + 1] - t[k]); };
-    EqSettings out; out.on = true; out.lowCut = goal == Alone ? 40.0f : goal == WithBand ? 75.0f : 110.0f;
+    EqSettings out; out.on = true; out.lowCut = bassAdded ? lowCutOff : goal == Alone ? 40.0f : goal == WithBand ? 75.0f : 110.0f;
     if (heard <= 0) return out;
     const auto m = balance(); EqSpectrum d {}, w {}; double played = 0; const double top = *std::max_element (m.begin(), m.end());
     // Lows that were hardly played carry no information: a solo says nothing about them.
-    for (size_t i = 0; i < eqPoints; ++i) { const double f = eqPointHz ((int) i); w[i] = f < 75 || f > 9000 ? 0.0 : f > 640 ? 1.0 : std::min (1.0, std::max (0.0, (m[i] - top + 34) / 12)); played += w[i]; }
+    for (size_t i = 0; i < eqPoints; ++i) { const double f = eqPointHz ((int) i); w[i] = f < (bassAdded ? 200 : 75) || f > 9000 ? 0.0 : f > 640 ? 1.0 : std::min (1.0, std::max (0.0, (m[i] - top + 34) / 12)); played += w[i]; }
     if (played < 12) return out;
     // The top is left out when deciding what kind of sound this is; otherwise fizz would pass for a driven sound.
     EqSpectrum v = w; for (size_t i = 78; i < eqPoints; ++i) v[i] = 0;
@@ -204,7 +204,7 @@ inline EqSettings EqListener::suggest (EqGoal goal) const
     for (size_t a = 0; a < eqBands; ++a) q[a][a] += 2.5;   // prefers small moves
     for (size_t a = 0; a < eqBands; ++a) for (size_t b = 0; b < eqBands; ++b) if (b != a) { const double k = q[b][a] / q[a][a]; for (size_t j = a; j <= eqBands; ++j) q[b][j] -= k * q[a][j]; }
     for (size_t a = 0; a < eqBands; ++a)
-    { const double g = std::min (a == eqBands - 1 ? 3.0 : 4.0, std::max (-6.0, 0.8 * q[a][eqBands] / q[a][a])); out.gain[a] = std::abs (g) < 0.9 ? 0.0f : (float) (std::round (g * 2) / 2); if (out.gain[a] == 0) out.freq[a] = eqBand[a].freq; }
+    { const double g = std::min (a == eqBands - 1 ? 3.0 : 4.0, std::max (-6.0, 0.8 * q[a][eqBands] / q[a][a])); out.gain[a] = std::abs (g) < 0.9 ? 0.0f : (float) (std::round (g * 2) / 2); if (a == 0 && bassAdded) out.gain[a] = 0; if (out.gain[a] == 0) out.freq[a] = eqBand[a].freq; }
     return out;
 }
 

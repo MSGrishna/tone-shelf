@@ -67,7 +67,7 @@ int main (int argc, char** argv)
     {
         for (size_t a = 0; a < artists().size(); ++a)
         {
-            p.selectArtist (a); std::unique_ptr<AudioProcessorEditor> e (p.createEditor());
+            p.state.getParameter ("thick")->setValueNotifyingHost (a == 0 ? 0.0f : 1.0f); p.selectArtist (a); std::unique_ptr<AudioProcessorEditor> e (p.createEditor());
             MessageManager::getInstance()->runDispatchLoopUntil (150);
             if (argc > 3 && String (argv[3]) == "help")
                 for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Help") b->onClick();
@@ -106,11 +106,54 @@ int main (int argc, char** argv)
         check (change < steady * 4 + 0.002f, "changing artist: step " + String (change, 4) + " against " + String (steady, 4) + " while steady");
     }
     { // a project reopens with the same artist, sounds and knobs
-        p.selectArtist (1); p.applySound (1, lib->sounds[1][2]); p.applySound (2, lib->sounds[2][4]); p.state.getParameter ("polyphia.ampGain")->setValueNotifyingHost (0.77f); p.scale = 1.3f;
+        p.selectArtist (1); p.applySound (1, lib->sounds[1][2]); p.applySound (2, lib->sounds[2][4]); p.state.getParameter ("polyphia.ampGain")->setValueNotifyingHost (0.77f); p.scale = 1.3f; p.state.getParameter ("thick")->setValueNotifyingHost (1); p.state.getParameter ("thickBass")->setValueNotifyingHost (0.8f);
         MemoryBlock m; p.getStateInformation (m); std::unique_ptr<AudioProcessor> b2 (createPluginFilter()); auto& q = dynamic_cast<Processor&> (*b2); q.setStateInformation (m.getData(), (int) m.getSize()); bool same = true;
         for (auto* x : p.getParameters()) { auto* y = q.state.getParameter (dynamic_cast<RangedAudioParameter*> (x)->paramID); if (std::abs (x->getValue() - y->getValue()) > 1e-5f) { same = false; std::cout << x->getName (60) << std::endl; } }
         check (same && q.artist() == 1 && q.soundName (1) == lib->sounds[1][2].name && q.soundName (2) == lib->sounds[2][4].name && q.scale == 1.3f, "saving and reopening keeps everything");
-        q.setStateInformation ("garbage", 7); check (q.artist() == 1, "a damaged state is ignored");
+        { // the same project as saved before the last artist was added
+            const size_t n = artists().size() - 1; const String id (artists()[n].id); auto x = AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); x->removeAttribute ("sound." + id);
+            for (auto* c = x->getFirstChildElement(); c != nullptr;) { auto* next = c->getNextElement(); if (c->getStringAttribute ("id").startsWith (id + ".")) x->removeChildElement (c, true); c = next; }
+            MemoryBlock old; AudioProcessor::copyXmlToBinary (*x, old); q.applySound (n, lib->sounds[n].back()); q.setStateInformation (old.getData(), (int) old.getSize()); bool first = q.soundName (n) == lib->sounds[n][0].name;
+            for (auto& v : lib->sounds[n][0].values) { auto* y = q.state.getParameter (Processor::paramId (n, v.first.toRawUTF8())); first = first && std::abs (y->getValue() - y->convertTo0to1 (v.second)) < 1e-4f; }
+            check (first && q.artist() == 1, "an older project opens, with the new artist on its first sound");
+        }
+        q.setStateInformation ("garbage", 7); check (q.artist() == 1, "a damaged state is ignored"); p.state.getParameter ("thick")->setValueNotifyingHost (0);
+    }
+    { // thicken
+        auto set = [&] (const char* id, float v) { p.state.getParameter (id)->setValueNotifyingHost (v); };
+        auto band = [&] (const Buf& o, int c, double f) { fo::Biquad l, h; l.set (fo::Biquad::LP, f * 1.4, .7, 0, fs); h.set (fo::Biquad::HP, f / 1.4, .7, 0, fs); double e = 0; for (int i = 0; i < o.getNumSamples(); ++i) { const double v = h (l (o.getSample (c, i))); e += v * v; } return 10 * std::log10 (e / o.getNumSamples() + 1e-20); };
+        auto alike = [&] (const Buf& o) { double xy = 0, xx = 1e-20, yy = 1e-20; for (int i = 0; i < o.getNumSamples(); ++i) { const double x = o.getSample (0, i), y = o.getSample (1, i); xy += x * y; xx += x * x; yy += y * y; } return xy / std::sqrt (xx * yy); };
+        auto wav = [&] (const Buf& o, const String& n) { if (mode != "wav") return; WavAudioFormat w; auto f = dir.getChildFile (n + ".wav"); f.deleteFile(); std::unique_ptr<AudioFormatWriter> k (w.createWriterFor (new FileOutputStream (f), fs, 2, 24, {}, 0)); k->writeFromAudioSampleBuffer (o, 0, o.getNumSamples()); };
+        for (size_t a = 0; a < artists().size(); ++a) for (auto& s : lib->sounds[a]) if (s.name.contains ("Heavy") || s.name == "Wall of Drive" || s.name == "Snap Clean")
+        {
+            const bool h = s.name != "Snap Clean"; const Buf& in = h ? heavy : clean; const String n = String (artists()[a].name) + " / " + s.name + " thickened: ";
+            p.selectArtist (a); p.applySound (a, s); set ("thick", 0); const Buf off = play (p, in, fs, 256);
+            set ("thick", 1); set ("thickBass", 0); const Buf two = play (p, in, fs, 256); set ("thickBass", 0.5f);
+            const auto t0 = Time::getMillisecondCounterHiRes(); const Buf on = play (p, in, fs, 256); const double cpu = (Time::getMillisecondCounterHiRes() - t0) / 60;
+            float moved = 0; for (int i = 0; i < off.getNumSamples(); ++i) moved = jmax (moved, std::abs (off.getSample (0, i) - two.getSample (0, i)));
+            Buf mono (1, on.getNumSamples()); for (int i = 0; i < mono.getNumSamples(); ++i) mono.setSample (0, i, 0.5f * (two.getSample (0, i) + two.getSample (1, i))); Buf mono2 (2, mono.getNumSamples()); for (int c = 0; c < 2; ++c) mono2.copyFrom (c, 0, mono, 0, 0, mono.getNumSamples());
+            const double l0 = loud (off, fs), lr = alike (two), side = band (two, 1, 1000) - band (two, 0, 1000), fold = loud (mono2, fs) - loud (two, fs), low = band (on, 0, 40) - band (off, 0, 40), mid = band (on, 0, 80) - band (off, 0, 80), pk = on.getMagnitude (0, on.getNumSamples());
+            check (moved < 1e-6f && lr < 0.75 && std::abs (side) < 4 && fold > -4.5 && (! h || (low > 6 && mid > 2)) && pk <= 1 && cpu < 40,
+                   n + "first take moved " + String (moved, 6) + ", left/right alike " + String (lr, 2) + ", right louder by " + String (side, 1) + " dB, mono " + String (fold, 1) + " dB, 40 Hz " + String (low, 1) + " dB, 80 Hz " + String (mid, 1) + " dB, loudness " + String (loud (on, fs) - l0, 1) + " dB, peak " + String (pk, 2) + ", cpu " + String (cpu, 1) + "%");
+            wav (on, String (artists()[a].name) + " - " + s.name + " thickened"); wav (off, String (artists()[a].name) + " - " + s.name);
+        }
+        // the bass plays an octave under power chords, exactly in tune, and leaves leads alone
+        for (double root : { 58.27, 73.42, 82.41, 110.0 })
+        {
+            thick::Bass b; thick::Onset o; b.prepare (fs); o.prepare (fs); std::vector<float> y; for (int i = 0; i < 2 * (int) fs; ++i) { double x = 0; const double t = i / fs; for (double m : { 1.0, 1.4983, 2.0 }) for (int k = 1; k < 8; ++k) x += 0.1 / k * std::sin (2 * MathConstants<double>::pi * root * m * k * t + k); y.push_back (b ((float) (x * std::exp (-t)), o ((float) x), 3e-4f, false)); }
+            double best = 0, at = 0; for (double c = -50; c <= 50; c += 2) { const double f = root / 2 * std::pow (2, c / 1200); double re = 0, im = 0; for (int i = 9600; i < 86400; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * MathConstants<double>::pi * (i - 9600) / 76800), q = 2 * MathConstants<double>::pi * f * i / fs; re += w * y[(size_t) i] * std::cos (q); im += w * y[(size_t) i] * std::sin (q); } const double e = std::hypot (re, im) * 2 / 38400; if (e > best) { best = e; at = c; } }
+            check (std::abs (at) <= 6 && best > 0.03, "bass under a " + String (root, 1) + " Hz power chord: " + String (root / 2, 1) + " Hz at " + String (best, 3) + ", off by " + String (at, 0) + " cents");
+        }
+        p.selectArtist (2); p.applySound (2, *lib->find (2, "Solo Lead")); Buf lead (1, (int) fs * 2); lead.clear(); for (int k = 0; k < 6; ++k) pluck (lead, fs, 0.3 * k, 440 * std::pow (2, k / 6.0), 0.3, 0.1f);
+        set ("thickDouble", 0); set ("thickBass", 1); const Buf l1 = play (p, lead, fs, 256); set ("thick", 0); const Buf l0 = play (p, lead, fs, 256); check (std::abs (loud (l1, fs) - loud (l0, fs)) < 0.5, "a solo gets no bass: " + String (loud (l1, fs) - loud (l0, fs), 2) + " dB");
+        // switching it, and odd setups
+        Buf s (1, (int) fs * 3); for (int i = 0; i < s.getNumSamples(); ++i) s.setSample (0, i, 0.1f * (float) std::sin (2 * MathConstants<double>::pi * 82.4 * i / fs)); set ("thickDouble", 1); set ("thickBass", 0.5f); p.applySound (2, *lib->find (2, "Snap Clean"));
+        const Buf o = play (p, s, fs, 480, [&] (int i) { set ("thick", (float) ((i / 24000) % 2)); }); float steady = 0, change = 0;
+        for (int k = 1; k < 6; ++k) { steady = jmax (steady, worstStep (o, k * 24000 + 12000, k * 24000 + 23900)); change = jmax (change, worstStep (o, k * 24000, k * 24000 + 9000)); } check (change < steady * 4 + 0.002f, "switching it: step " + String (change, 4) + " against " + String (steady, 4) + " while steady");
+        set ("thick", 1); const Buf none (1, (int) fs); Buf zero (none); zero.clear(); const float hiss = play (p, zero, fs, 256).getMagnitude (0, 48000); set ("thick", 0); const float before = play (p, zero, fs, 256).getMagnitude (0, 48000); set ("thick", 1); check (hiss < before * 1.5f + 1e-4f, "silence stays silent: " + String (hiss, 5) + ", without it " + String (before, 5));
+        for (double r : { 44100.0, 96000.0, 192000.0 }) { const Buf g = guitar (r, true), q = play (p, g, r, 1111); const double l = loud (q, r); check (l > -35 && l < -10 && q.getMagnitude (0, q.getNumSamples()) <= 1, "at " + String (r) + " Hz, blocks of 1111: loudness " + String (l, 1) + " dB"); }
+        p.setPlayConfigDetails (1, 1, fs, 256); p.prepareToPlay (fs, 256); Buf m1 (heavy); MidiBuffer mm; for (int i = 0; i + 256 <= m1.getNumSamples(); i += 256) { float* q[] = { m1.getWritePointer (0, i) }; Buf b (q, 1, 256); p.processBlock (b, mm); }
+        check (m1.getMagnitude (0, m1.getNumSamples()) > 0.05f && m1.getMagnitude (0, m1.getNumSamples()) <= 1, "mono in and out"); set ("thick", 0);
     }
     { // tuner: a decaying string with slightly sharp upper partials, a strong 2nd harmonic and some noise
         Random r (5); double worst = 0; int missed = 0, count = 0;
@@ -154,6 +197,11 @@ int main (int argc, char** argv)
         }
         EqListener quiet; quiet.clear(); EqSpectrum s; s.fill (-100); check (! quiet.add (s, 1) && quiet.progress() == 0, "guide: silence does not count as playing");
         const auto hi = hear (good, fs).suggest (Alone); Buf again (2, good.getNumSamples()); again.makeCopyOf (good); again.applyGain (0.2f); const auto lo2 = hear (again, fs).suggest (Alone); check (hi == lo2, "guide: playing louder or softer gives the same answer");
+        { // with Thicken's bass the lows stay
+            auto set = [&] (const char* id, float v) { p.state.getParameter (id)->setValueNotifyingHost (v); }; p.selectArtist (2); p.applySound (2, *lib->find (2, "Tight Heavy")); set ("thick", 1); set ("thickBass", 1); set ("thickDouble", 0);
+            const auto ear = hear (play (p, heavy, fs, 256), fs); set ("thick", 0); set ("thickBass", 0.5f); set ("thickDouble", 1); const auto aware = ear.suggest (WithBand, true), blind = ear.suggest (WithBand);
+            check (aware.gain[0] == 0 && aware.lowCut == lowCutOff && blind.lowCut > 70, "guide: leaves Thicken's bass alone (body " + String (aware.gain[0], 1) + " dB instead of " + String (blind.gain[0], 1) + ")");
+        }
         for (auto& f : eqFixes) { EqSettings e; int n = 0; while (applyFix (e, f) && n < 20) ++n; bool ok = n > 2 && n < 10 && e.on; for (float g : e.gain) ok = ok && std::abs (g) <= eqFixLimit; check (ok, "guide: " + String (f.name) + " stops after " + String (n) + " presses"); }
     }
     { // EQ: memory
@@ -168,8 +216,17 @@ int main (int argc, char** argv)
         MemoryBlock old; AudioProcessor::copyXmlToBinary (*x, old); q.setStateInformation (old.getData(), (int) old.getSize()); const bool flat = same (q.eq (0), {}); q.applySound (0, one); q.applySound (0, two); check (flat && same (q.eq (0), {}), "projects from older versions open with the EQ off");
         p.setEq (0, {});
     }
+    { // a project saved before the AC30 existed opens that tab with its first sound, not with settings that fit no name
+        MemoryBlock m; p.getStateInformation (m); auto x = AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); x->removeAttribute ("sound.ac30");
+        for (int i = x->getNumChildElements(); --i >= 0;) if (auto* c = x->getChildElement (i); c->getStringAttribute ("id").startsWith ("ac30.")) x->removeChildElement (c, true);
+        AudioProcessor::copyXmlToBinary (*x, m); std::unique_ptr<AudioProcessor> q (createPluginFilter()); auto& o = dynamic_cast<Processor&> (*q); o.setStateInformation (m.getData(), (int) m.getSize());
+        size_t a = 0; while (String (artists()[a].id) != "ac30") ++a; const auto& first = lib->sounds[a][0]; int off = 0;
+        for (auto& d : artists()[a].params) { const auto it = first.values.find (d.id); auto* k = o.state.getParameter (Processor::paramId (a, d.id)); if (std::abs (k->convertFrom0to1 (k->getValue()) - (it == first.values.end() ? d.def : it->second)) > 0.001f) ++off; }
+        check (off == 0 && o.soundName (a) == first.name, "a project from before the AC30 opens it with " + first.name);
+    }
     { // help
-        int silent = 0; auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
+        int silent = 0; for (auto* id : { "*thick", "*thickDouble", "*thickBass" }) if (helpFor (0, id).isEmpty()) ++silent;
+        auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
         for (size_t a = 0; a < artists().size(); ++a)
         {
             for (auto& d : artists()[a].params) need (a, d.id);
