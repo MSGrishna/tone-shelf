@@ -1,0 +1,42 @@
+#pragma once
+#include "Updater.h"
+
+class Processor : public juce::AudioProcessor
+{
+public:
+    Processor();
+    const juce::String getName() const override { return "Tone Shelf"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 8.0; }
+    // Sounds are chosen in the window: the list can grow while the host is running, which host programs can't.
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "Default"; }
+    void changeProgramName (int, const juce::String&) override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void prepareToPlay (double, int) override;
+    void reset() override;
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override;
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    size_t artist() const;                                     // the one selected now
+    void selectArtist (size_t);
+    juce::String soundName (size_t artist) const;
+    void applySound (size_t artist, const Preset&);
+    static juce::String paramId (size_t artist, const char* id); // "*input" names a shared control
+
+    juce::AudioProcessorValueTreeState state;
+    std::array<std::atomic<float>, 2> level {}; std::atomic<float> scale { 1 };
+    juce::SharedResourcePointer<Updater> updater;
+private:
+    struct Slot { std::unique_ptr<ArtistEngine> engine; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; };
+    std::vector<Slot> slots; juce::CriticalSection names;
+    std::atomic<float>*rawArtist, *rawInput, *rawGate, *rawHumbucker, *rawTempo;
+    size_t playing = 0; float fade = 1, fadeStep = 0.01f; bool prepared = false;
+};

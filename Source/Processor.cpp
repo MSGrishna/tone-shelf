@@ -1,0 +1,116 @@
+#include "Processor.h"
+using namespace juce;
+using APVTS = AudioProcessorValueTreeState;
+
+String Processor::paramId (size_t a, const char* id) { return *id == '*' ? String (id + 1) : String (artists()[a].id) + "." + id; }
+
+static void addNumber (APVTS::ParameterLayout& l, const String& id, const String& name, float lo, float hi, float def, const String& unit)
+{
+    const bool pc = unit == "%";             // stored 0..1, shown 0..100
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID (id, 1), name, NormalisableRange<float> (lo, hi), def, AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([pc, unit] (float v, int) { return pc ? String (roundToInt (v * 100)) + "%" : String (v, 1) + unit; })
+        .withValueFromStringFunction ([pc] (const String& t) { return t.getFloatValue() * (pc ? 0.01f : 1.0f); })));
+}
+static APVTS::ParameterLayout layout()
+{
+    APVTS::ParameterLayout l; const Shared d;
+    // The range leaves room for more artists, so automation recorded today still points at the same one later.
+    l.add (std::make_unique<AudioParameterInt> (ParameterID ("artist", 1), "Artist", 0, maxArtists - 1, 0, AudioParameterIntAttributes()
+        .withStringFromValueFunction ([] (int v, int) { return String (artists()[(size_t) jmin (v, (int) artists().size() - 1)].name); })
+        .withValueFromStringFunction ([] (const String& t) { for (size_t i = 0; i < artists().size(); ++i) if (t.equalsIgnoreCase (artists()[i].name)) return (int) i; return t.getIntValue(); })));
+    addNumber (l, "input", "Input", -24, 24, d.input, " dB"); addNumber (l, "gate", "Gate Threshold", -90, -30, d.gate, " dB");
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID ("humbucker", 1), "Humbucker Input", StringArray { "Off", "On" }, 0));
+    addNumber (l, "tempo", "Free Tempo", 50, 200, 120, " bpm");
+    for (size_t a = 0; a < artists().size(); ++a)
+        for (auto& p : artists()[a].params)
+        {
+            const String id = Processor::paramId (a, p.id), name = String (artists()[a].name) + ": " + p.name;
+            if (p.kind == ParamDef::Number) addNumber (l, id, name, p.lo, p.hi, p.def, p.unit);
+            else l.add (std::make_unique<AudioParameterChoice> (ParameterID (id, 1), name, p.items, roundToInt (p.def)));
+        }
+    return l;
+}
+
+Processor::Processor() : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo()).withOutput ("Output", AudioChannelSet::stereo())),
+    state (*this, nullptr, "ToneShelf", layout())
+{
+    rawArtist = state.getRawParameterValue ("artist"); rawInput = state.getRawParameterValue ("input"); rawGate = state.getRawParameterValue ("gate");
+    rawHumbucker = state.getRawParameterValue ("humbucker"); rawTempo = state.getRawParameterValue ("tempo");
+    const auto lib = updater->library();
+    for (size_t a = 0; a < artists().size(); ++a)
+    {
+        Slot s; s.engine = artists()[a].makeEngine(); s.values.resize (artists()[a].params.size());
+        for (auto& p : artists()[a].params) s.raw.push_back (state.getRawParameterValue (paramId (a, p.id)));
+        slots.push_back (std::move (s)); applySound (a, lib->sounds[a][0]);
+    }
+}
+
+size_t Processor::artist() const { return (size_t) jlimit (0, (int) slots.size() - 1, roundToInt (rawArtist->load())); }
+void Processor::selectArtist (size_t a) { auto* p = state.getParameter ("artist"); p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 ((float) a)); p->endChangeGesture(); }
+String Processor::soundName (size_t a) const { const ScopedLock l (names); return slots[a].sound; }
+void Processor::applySound (size_t a, const Preset& s)
+{
+    { const ScopedLock l (names); slots[a].sound = s.name; }
+    for (auto& d : artists()[a].params)
+    {
+        const auto it = s.values.find (d.id); auto* q = state.getParameter (paramId (a, d.id));
+        q->setValueNotifyingHost (q->convertTo0to1 (it == s.values.end() ? d.def : it->second));
+    }
+}
+
+bool Processor::isBusesLayoutSupported (const BusesLayout& b) const
+{
+    const auto in = b.getMainInputChannelSet(), out = b.getMainOutputChannelSet(); const auto m = AudioChannelSet::mono(), s = AudioChannelSet::stereo();
+    return (in == m && (out == m || out == s)) || (in == s && out == s);
+}
+void Processor::prepareToPlay (double sr, int) { for (auto& s : slots) s.engine->prepare (sr); fadeStep = (float) (1 / (0.008 * sr)); playing = artist(); fade = 1; prepared = true; }
+void Processor::reset() { if (prepared) for (auto& s : slots) s.engine->reset(); }
+
+void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
+{
+    ScopedNoDenormals nd;
+    const int nIn = getTotalNumInputChannels(), nOut = getTotalNumOutputChannels(), n = b.getNumSamples();
+    if (n == 0 || nIn == 0 || nOut == 0 || ! prepared) return;
+    const Shared sh { rawInput->load(), rawGate->load(), rawHumbucker->load() > 0.5f };
+    Tempo t; t.bpm = rawTempo->load();
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto q = pos->getBpm(); q && *q > 0) t.bpm = *q;
+            if (auto q = pos->getPpqPosition(); q && pos->getIsPlaying()) { t.ppq = *q; t.playing = true; }
+        }
+    const size_t want = artist();
+    for (int i = 0; i < n;)
+    {
+        // Changing artist fades the old sound out and the new one in, 8 ms each. Only the selected engine runs.
+        const float target = want == playing ? 1.0f : 0.0f;
+        const int m = fade == target ? n - i : jlimit (1, n - i, (int) std::ceil (std::abs (target - fade) / fadeStep));
+        auto& s = slots[playing]; for (size_t k = 0; k < s.raw.size(); ++k) s.values[k] = s.raw[k]->load();
+        float* l = b.getWritePointer (0, i); float* r = nOut > 1 ? b.getWritePointer (1, i) : nullptr;
+        const auto pk = s.engine->process (l, nIn > 1 ? b.getReadPointer (1, i) : nullptr, l, r, m, s.values.data(), sh, t);
+        for (size_t k = 0; k < 2; ++k) if (pk[k] > level[k].load()) level[k] = pk[k];
+        if (fade != target)
+            for (int k = 0; k < m; ++k) { fade += jlimit (-fadeStep, fadeStep, target - fade); l[k] *= fade; if (r) r[k] *= fade; }
+        if (std::abs (target - fade) < 1e-5f) fade = target;
+        if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); }
+        i += m; t.ppq += m * t.bpm / 60.0 / getSampleRate();
+    }
+}
+
+void Processor::getStateInformation (MemoryBlock& m)
+{
+    auto v = state.copyState(); v.setProperty ("scale", scale.load(), nullptr); v.setProperty ("version", TS_VERSION, nullptr);
+    for (size_t a = 0; a < slots.size(); ++a) v.setProperty (Identifier ("sound." + String (artists()[a].id)), soundName (a), nullptr);
+    if (auto x = v.createXml()) copyXmlToBinary (*x, m);
+}
+void Processor::setStateInformation (const void* d, int n)
+{
+    auto x = getXmlFromBinary (d, n); if (! x || ! x->hasTagName (state.state.getType())) return;
+    auto v = ValueTree::fromXml (*x); scale = jlimit (0.6f, 2.0f, (float) v.getProperty ("scale", 1.0f));
+    {
+        const ScopedLock l (names);
+        for (size_t a = 0; a < slots.size(); ++a) if (const Identifier id ("sound." + String (artists()[a].id)); v.hasProperty (id)) slots[a].sound = v[id].toString();
+    }
+    state.replaceState (v);
+}
+AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Processor(); }

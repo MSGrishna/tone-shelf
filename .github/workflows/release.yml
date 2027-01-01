@@ -1,0 +1,24 @@
+# Builds and tests every push. On main, publishes a release when the version in CMakeLists.txt
+# or the revision in presets/presets.json has not been released yet. The plugin updates itself from the latest release.
+name: release
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: write
+concurrency: release-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev xvfb zip
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4 --target ToneShelf_VST3 ToneShelf_Standalone tests
+      - run: xvfb-run -a "$(find build -name tests -type f -perm -u+x)"
+      - run: linux/package.sh build
+      - uses: actions/upload-artifact@v4
+        with: { name: Tone-Shelf-Linux, path: dist }
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version=$(jq -r .version dist/update.json); sounds=$(jq -r .sounds.revision dist/update.json); tag="v$version-sounds$sounds"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already out"; exit 0; fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --latest --title "Tone Shelf $version (sounds $sounds)" --notes-file NOTES.txt
