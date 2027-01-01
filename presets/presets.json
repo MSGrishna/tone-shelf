@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 4,
+  "revision": 5,
   "artists": {
     "jack-garratt": [
       { "name": "Weathered",
@@ -189,6 +189,36 @@
         "note": "Notes fade in and hang like a keyboard. Hold chords and let them ring.",
         "reference": "Tom Searle's ambient layers",
         "values": { "driveOn": 0, "ampType": 0, "gain": 0.5, "high": 0.48, "cabType": 1, "delayOn": 1, "delayMix": 0.4, "delayRepeat": 0.55, "padOn": 1, "padMix": 0.85, "padSize": 0.9, "shimmer": 0.4, "swell": 0.5, "output": 7.5 } }
+    ],
+    "billy-talent": [
+      { "name": "Punch Crunch",
+        "note": "Bright, loud and tight for fast chord riffs. Hit the strings hard. Bridge pickup.",
+        "reference": "This Suffering, Red Flag",
+        "values": { "output": -4.6 } },
+      { "name": "Staccato Edge",
+        "note": "Almost clean when you play softly, barks when you dig in. Short, damped two-note licks.",
+        "reference": "Fallen Leaves",
+        "values": { "gain": 0.2, "bass": 0.55, "mid": 0.52, "treble": 0.58, "push": 0.55, "bodyOn": 0, "revMix": 0.1, "output": -3.5 } },
+      { "name": "Wall Heavy",
+        "note": "Both amps turned up for big, slow power chords. Drop D, bridge humbucker.",
+        "reference": "Rusted from the Rain",
+        "values": { "driveOn": 1, "drive": 0.35, "tone": 0.5, "level": 0.5, "gain": 0.58, "bass": 0.6, "mid": 0.44, "treble": 0.72, "bite": 0.7, "push": 0.68, "body": 0.5, "bodyGain": 0.55, "bodyTone": 0.6, "output": -6.6 } },
+      { "name": "Woolly Heavy",
+        "note": "Ragged fuzz with an octave below. One note at a time, low strings.",
+        "reference": "Devil in a Midnight Mass, Saint Veronika",
+        "values": { "fuzzOn": 1, "fuzz": 0.6, "wool": 0.5, "octave": 0.55, "gain": 0.25, "bass": 0.5, "mid": 0.55, "treble": 0.58, "push": 0.5, "bodyOn": 0, "revMix": 0.05, "output": -3.7 } },
+      { "name": "Squeezed Lead",
+        "note": "Compressed, even sustain that cuts through. Solos and high melodies.",
+        "reference": "his compressor-distortion solo pedal",
+        "values": { "driveOn": 1, "driveType": 1, "drive": 0.4, "tone": 0.45, "level": 0.5, "gain": 0.3, "mid": 0.62, "treble": 0.54, "delayOn": 1, "delayMix": 0.2, "delayRepeat": 0.3, "revMix": 0.18, "revSize": 0.4, "output": -9.3 } },
+      { "name": "Ringing Clean",
+        "note": "Open and bright for picked chords and quiet verses. Neck or middle pickup.",
+        "reference": "",
+        "values": { "ampType": 0, "gain": 0.3, "bass": 0.5, "mid": 0.5, "treble": 0.58, "push": 0.3, "bodyOn": 0, "cabType": 1, "delayOn": 1, "delayMix": 0.15, "delayRepeat": 0.3, "revMix": 0.24, "revSize": 0.5, "output": 5.6 } },
+      { "name": "Tremolo Clean",
+        "note": "Warm old combo, swaying and just breaking up. Slow chords.",
+        "reference": "his 1962 Fender Tremolux",
+        "values": { "ampType": 0, "gain": 0.5, "bass": 0.55, "mid": 0.55, "treble": 0.48, "bite": 0.35, "push": 0.55, "bodyOn": 0, "cabType": 1, "tremOn": 1, "speed": 4.5, "depth": 0.55, "revMix": 0.28, "revSize": 0.45, "output": 6.2 } }
     ]
   }
 }

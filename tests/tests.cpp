@@ -224,6 +224,11 @@ int main (int argc, char** argv)
         for (auto& d : artists()[a].params) { const auto it = first.values.find (d.id); auto* k = o.state.getParameter (Processor::paramId (a, d.id)); if (std::abs (k->convertFrom0to1 (k->getValue()) - (it == first.values.end() ? d.def : it->second)) > 0.001f) ++off; }
         check (off == 0 && o.soundName (a) == first.name, "a project from before the AC30 opens it with " + first.name);
     }
+    { // a project from before Billy Talent opens that tab on the engine's defaults under the first sound's name, so the two must match
+        size_t a = 0; while (String (artists()[a].id) != "billy-talent") ++a;
+        int off = 0; for (auto& d : artists()[a].params) if (const auto it = lib->sounds[a][0].values.find (d.id); it != lib->sounds[a][0].values.end() && std::abs (it->second - d.def) > 0.001f) ++off;
+        check (off == 0, "Billy Talent's default knobs are its first sound");
+    }
     { // help
         int silent = 0; for (auto* id : { "*thick", "*thickDouble", "*thickBass" }) if (helpFor (0, id).isEmpty()) ++silent;
         auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
