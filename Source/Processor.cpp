@@ -28,6 +28,9 @@ static APVTS::ParameterLayout layout()
             if (p.kind == ParamDef::Number) addNumber (l, id, name, p.lo, p.hi, p.def, p.unit);
             else l.add (std::make_unique<AudioParameterChoice> (ParameterID (id, 1), name, p.items, roundToInt (p.def)));
         }
+    // Shared by every artist. New parameters go at the end: some hosts know them by position.
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID ("thick", 1), "Thicken", StringArray { "Off", "On" }, 0));
+    addNumber (l, "thickDouble", "Thicken Double", 0, 1, 1, "%"); addNumber (l, "thickBass", "Thicken Bass", 0, 1, 0.5f, "%");
     return l;
 }
 
@@ -36,10 +39,11 @@ Processor::Processor() : AudioProcessor (BusesProperties().withInput ("Input", A
 {
     rawArtist = state.getRawParameterValue ("artist"); rawInput = state.getRawParameterValue ("input"); rawGate = state.getRawParameterValue ("gate");
     rawHumbucker = state.getRawParameterValue ("humbucker"); rawTempo = state.getRawParameterValue ("tempo");
+    rawThick = state.getRawParameterValue ("thick"); rawDouble = state.getRawParameterValue ("thickDouble"); rawBass = state.getRawParameterValue ("thickBass");
     const auto lib = updater->library();
     for (size_t a = 0; a < artists().size(); ++a)
     {
-        Slot s; s.engine = artists()[a].makeEngine(); s.values.resize (artists()[a].params.size());
+        Slot s; s.engine = artists()[a].makeEngine(); s.second = artists()[a].makeEngine(); s.values.resize (artists()[a].params.size());
         for (auto& p : artists()[a].params) s.raw.push_back (state.getRawParameterValue (paramId (a, p.id)));
         slots.push_back (std::move (s)); applySound (a, lib->sounds[a][0]);
     }
@@ -63,8 +67,29 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& b) const
     const auto in = b.getMainInputChannelSet(), out = b.getMainOutputChannelSet(); const auto m = AudioChannelSet::mono(), s = AudioChannelSet::stereo();
     return (in == m && (out == m || out == s)) || (in == s && out == s);
 }
-void Processor::prepareToPlay (double sr, int) { for (auto& s : slots) s.engine->prepare (sr); fadeStep = (float) (1 / (0.008 * sr)); playing = artist(); fade = 1; prepared = true; }
-void Processor::reset() { if (prepared) for (auto& s : slots) s.engine->reset(); }
+void Processor::prepareToPlay (double sr, int) { for (auto& s : slots) { s.engine->prepare (sr); s.second->prepare (sr); } thicken.prepare (sr); fadeStep = (float) (1 / (0.008 * sr)); playing = artist(); fade = 1; prepared = true; }
+void Processor::reset() { if (! prepared) return; for (auto& s : slots) { s.engine->reset(); s.second->reset(); } thicken.reset(); }
+
+// One artist's rig. With Thicken on, a second copy of it plays the second take.
+std::array<float, 2> Processor::run (Slot& s, const float* inL, const float* inR, float* l, float* r, int n, const Shared& sh, Tempo t)
+{
+    const bool on = rawThick->load() > 0.5f; const float dbl = on && r != nullptr ? rawDouble->load() : 0.0f, low = on ? rawBass->load() : 0.0f;
+    if (! thicken.busy (dbl, low)) { thickWas = doubleWas = false; return s.engine->process (inL, inR, l, r, n, s.values.data(), sh, t); }
+    if (! thickWas) thicken.reset();
+    thickWas = true; std::array<float, 2> peak { 0, 0 };
+    for (int i = 0; i < n;)
+    {
+        const int m = jmin (n - i, (int) thick::Thicken::block); const bool two = thicken.doubling (dbl);
+        if (two && ! doubleWas) s.second->reset();
+        doubleWas = two; thicken.listen (inL + i, inR != nullptr ? inR + i : nullptr, m, sh.input, sh.gate);
+        float* q = r != nullptr ? r + i : nullptr;
+        const auto pk = s.engine->process (thicken.inL.data(), inR != nullptr ? thicken.inR.data() : nullptr, l + i, q, m, s.values.data(), sh, t);
+        if (two) s.second->process (thicken.second.data(), nullptr, thicken.sL.data(), thicken.sR.data(), m, s.values.data(), sh, t);
+        peak[0] = jmax (peak[0], pk[0]); peak[1] = jmax (peak[1], thicken.mix (l + i, q, m, dbl, low));
+        i += m; t.ppq += m * t.bpm / 60.0 / getSampleRate();
+    }
+    return peak;
+}
 
 void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
 {
@@ -89,12 +114,12 @@ void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
         const int m = fade == target ? n - i : jlimit (1, n - i, (int) std::ceil (std::abs (target - fade) / fadeStep));
         auto& s = slots[playing]; for (size_t k = 0; k < s.raw.size(); ++k) s.values[k] = s.raw[k]->load();
         float* l = b.getWritePointer (0, i); float* r = nOut > 1 ? b.getWritePointer (1, i) : nullptr;
-        const auto pk = s.engine->process (l, nIn > 1 ? b.getReadPointer (1, i) : nullptr, l, r, m, s.values.data(), sh, t);
+        const auto pk = run (s, l, nIn > 1 ? b.getReadPointer (1, i) : nullptr, l, r, m, sh, t);
         for (size_t k = 0; k < 2; ++k) if (pk[k] > level[k].load()) level[k] = pk[k];
         if (fade != target)
             for (int k = 0; k < m; ++k) { fade += jlimit (-fadeStep, fadeStep, target - fade); l[k] *= fade; if (r) r[k] *= fade; }
         if (std::abs (target - fade) < 1e-5f) fade = target;
-        if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); }
+        if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); slots[playing].second->reset(); thicken.reset(); }
         i += m; t.ppq += m * t.bpm / 60.0 / getSampleRate();
     }
     const float open = tune && tunerMutes.load() && ! isNonRealtime() ? 0.0f : 1.0f;    // never silences a render
