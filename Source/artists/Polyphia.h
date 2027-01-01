@@ -29,5 +29,14 @@ inline Artist polyphia()
           { { "WIDE", "Stereo spread", "wideOn", { "width", "rate" }, nullptr, 18 }, { "DELAY", "Ping-pong, in song tempo", "delayOn", { "delayMix", "delayRepeat" }, "delayTime", 29, "Ping-pong, at the TEMPO on the right" },
             { "SPACE", "Reverb", "revOn", { "revMix", "revSize", "revTone" }, nullptr, 25 }, { "OUTPUT", "Final level", nullptr, { "output" }, nullptr, 18 } } },
         engineFor<fo::Engine> (b, [] (fo::Engine& e, const float* iL, const float* iR, float* oL, float* oR, int n, const fo::Params& p, const Tempo& t)
-        { e.process (iL, iR, oL, oR, n, p, t.bpm); }) };
+        { e.process (iL, iR, oL, oR, n, p, t.bpm); }),
+        { { "compOn", "Makes quiet notes louder and loud ones quieter, for an even sound." }, { "squeeze", "How strongly it evens out. More also gives longer sustain." }, { "compLevel", "Volume after the compressor. Turning it up also drives the following stages harder." },
+          { "twangOn", "Makes the guitar brighter, thinner and snappier, like two pickups at once." }, { "quack", "Takes out body and adds bite." }, { "snap", "Makes the pick attack jump out." },
+          { "voiceOn", "Adds two higher or lower copies that sound like sung vowels. Best on single notes; full chords get blurry." }, { "voiceMix", "How loud the voices are." }, { "vowel", "Vowel shape: oo on the left, ah in the middle, ee on the right." }, { "voiceSet", "Which notes are added: an octave up, a fifth and an octave, an octave below and above, or a fourth and an octave." },
+          { "driveOn", "Distortion pedal in front of the amp." }, { "drive", "Amount of distortion." }, { "tone", "Dark on the left, bright on the right." }, { "level", "Pedal volume. More also pushes the amp harder." }, { "driveType", "Overdrive is smooth, Distortion is tight and hard, Fuzz is thick and buzzy." },
+          { "AMP", "The amplifier and its speaker." }, { "ampType", "Boutique is clean and bright. Orange is thick with far more gain." }, { "ampGain", "From clean to distorted." }, { "bass", "Amp lows." }, { "mid", "Amp middle. Less sounds scooped, more cuts through a mix." }, { "treble", "Amp highs." }, { "sparkle", "Air at the very top, after the amp. About 35% is neutral." },
+          { "wideOn", "Spreads the guitar across left and right." }, { "width", "How wide and how thick." }, { "rate", "Speed of the movement. Slow is subtle, fast wobbles." },
+          { "delayOn", "Echoes that bounce between left and right, in time with the song." }, { "delayMix", "How loud the echoes are." }, { "delayRepeat", "How many echoes follow before they fade." }, { "delayTime", "Time between echoes, as a note length." },
+          { "revOn", "Reverb: puts the guitar in a room." }, { "revMix", "How much room you hear." }, { "revSize", "Small and short on the left, large with a long tail on the right." }, { "revTone", "Dark tail on the left, bright on the right." },
+          { "OUTPUT", "The last stage." }, { "output", "Final volume. Changes only loudness, not tone. Each sound sets its own." } } };
 }

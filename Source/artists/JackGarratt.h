@@ -31,5 +31,14 @@ inline Artist jackGarratt()
           { { "PUMP", "Tempo ducking, on or off the grid", "pumpOn", { "pumpDepth", "pumpDrift" }, "pumpRate", 4, "Ducks at the TEMPO on the right" }, { "SPACE", "Digital room", "revOn", { "revMix", "revSize", "revTone" }, nullptr, 4 },
             { "OUTPUT", "Final level", nullptr, { "output" }, nullptr, 2 } } },
         engineFor<fd::Engine> (b, [] (fd::Engine& e, const float* iL, const float* iR, float* oL, float* oR, int n, const fd::Params& p, const Tempo& t)
-        { e.process (iL, iR, oL, oR, n, p, { t.bpm, t.ppq, t.playing }); }) };
+        { e.process (iL, iR, oL, oR, n, p, { t.bpm, t.ppq, t.playing }); }),
+        { { "compOn", "Makes quiet notes louder and loud ones quieter, for an even sound." }, { "compAmount", "How strongly it evens out. More also gives longer sustain." }, { "compLevel", "Volume after the compressor. Turning it up also drives the following stages harder." },
+          { "slapOn", "Slapback: one short, dark echo that thickens the note." }, { "slapTime", "Time until the echo. Below about 40 ms it thickens, above that you hear a separate echo." }, { "slapMix", "How loud the echo is." },
+          { "octOn", "Adds a note one octave below. Follows single notes only; chords confuse it." }, { "octSub", "Level of the low octave." }, { "octDry", "Level of your own note beside it." },
+          { "driveOn", "Overdrive pedal in the style of a Tube Screamer: warm grit that trims the lows." }, { "drive", "Amount of grit." }, { "tone", "Dark on the left, bright on the right." }, { "level", "Pedal volume. High with DRIVE low pushes the amp without much pedal grit." },
+          { "boostOn", "A second, thicker drive with a synth-style filter. Made for solos." }, { "boostGain", "Amount of distortion." }, { "boostFilter", "Muffled on the left, open on the right." }, { "boostLevel", "Pedal volume." },
+          { "DI / AMP", "Mixes two versions of the guitar: straight into the desk, and through a miked amp." }, { "blend", "Direct on the left, amp on the right, both in between." }, { "ampGain", "Amp distortion. GAIN, BASS and TREBLE only change the amp, so they do nothing with DI / AMP fully left." }, { "bass", "Amp lows." }, { "treble", "Amp highs." },
+          { "pumpOn", "Dips the volume on every beat and lets it swell back. Best on held chords." }, { "pumpDepth", "How far the volume dips." }, { "pumpDrift", "Makes the dips land a little late at random, for a looser feel. 0% is exactly in time." }, { "pumpRate", "How often it dips, as a note length." },
+          { "revOn", "Reverb: puts the guitar in a room." }, { "revMix", "How much room you hear." }, { "revSize", "Small and short on the left, large with a long tail on the right." }, { "revTone", "Dark tail on the left, bright on the right." },
+          { "OUTPUT", "The last stage." }, { "output", "Final volume. Changes only loudness, not tone. Each sound sets its own." } } };
 }

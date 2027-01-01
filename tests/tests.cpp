@@ -60,7 +60,9 @@ int main (int argc, char** argv)
         {
             p.selectArtist (a); std::unique_ptr<AudioProcessorEditor> e (p.createEditor());
             MessageManager::getInstance()->runDispatchLoopUntil (150);
-            if (argc > 3 && a < 2)   // with the tuner open on a slightly flat A2
+            if (argc > 3 && String (argv[3]) == "help")
+                for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Help") b->onClick();
+            if (argc > 3 && String (argv[3]) == "tuner" && a < 2)   // with the tuner open on a slightly flat A2
             {
                 for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Tuner") b->onClick();
                 Buf s (1, 48000); for (int i = 0; i < 48000; ++i) s.setSample (0, i, 0.1f * (float) std::sin (2 * MathConstants<double>::pi * (a == 0 ? 109.2 : 146.85) * i / fs)); play (p, s, fs, 256); MessageManager::getInstance()->runDispatchLoopUntil (400);
@@ -107,6 +109,16 @@ int main (int argc, char** argv)
         Buf s (1, (int) fs); s.clear(); pluck (s, fs, 0.0, 110, 0.99, 0.2f); p.tuning = true; const Buf o = play (p, s, fs, 256); const double hz = findPitch (p.tuner.latest ((size_t) (fs * tunerWindow)), fs);
         check (std::abs (hz - 110) < 1 && o.getMagnitude (4800, 40000) == 0, "tuning in the plugin: heard " + String (hz, 1) + " Hz, output muted"); p.tuning = false;
         const Buf back = play (p, s, fs, 256); check (back.getMagnitude (4800, 20000) > 0.01f, "sound returns after tuning");
+    }
+    { // help
+        int silent = 0; auto need = [&] (size_t a, const String& id) { if (helpFor (a, id).isEmpty()) { ++silent; std::cout << "     no help: " << artists()[a].name << " " << id << std::endl; } };
+        for (size_t a = 0; a < artists().size(); ++a)
+        {
+            for (auto& d : artists()[a].params) need (a, d.id);
+            for (auto& row : artists()[a].rows) for (auto& s : row) { if (s.switchId == nullptr) need (a, s.title); for (auto* k : s.knobs) need (a, k); }
+            for (auto& h : artists()[a].help) { bool used = false; for (auto& d : artists()[a].params) used = used || String (d.id) == h.first; for (auto& row : artists()[a].rows) for (auto& s : row) used = used || String (s.title) == h.first; if (! used) { ++silent; std::cout << "     help for nothing: " << h.first << std::endl; } }
+        }
+        check (silent == 0, "every control of every artist is explained");
     }
     { // sound files
         const auto f = File::createTempFile ("json"); auto text = File (TS_SOURCE).getChildFile ("presets/presets.json").loadFileAsString();

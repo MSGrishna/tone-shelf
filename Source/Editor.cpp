@@ -15,6 +15,7 @@ struct Look : LookAndFeel_V4
         setColour (TooltipWindow::backgroundColourId, col (c.knob)); setColour (TooltipWindow::textColourId, col (c.pointer)); setColour (Label::textColourId, col (c.text));
         setColour (TextButton::buttonColourId, col (c.panel)); setColour (TextButton::textColourOffId, col (c.text)); setColour (TextButton::buttonOnColourId, col (c.accent)); setColour (TextButton::textColourOnId, onAccent());
         setColour (Slider::textBoxTextColourId, col (c.text)); setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+        setColour (ScrollBar::thumbColourId, col (c.dim));
         setColour (TextEditor::backgroundColourId, col (c.bg)); setColour (TextEditor::textColourId, col (c.text)); setColour (TextEditor::highlightColourId, col (c.accent).withAlpha (0.5f)); setColour (TextEditor::highlightedTextColourId, col (c.text));
     }
     Colour onAccent() const { return Colour (c.accent).getPerceivedBrightness() > 0.6f ? Colour (c.bg) : Colours::white; }
@@ -41,10 +42,10 @@ static const Theme& theme (const Component& c) { return static_cast<Look&> (c.ge
 
 struct Knob : Component
 {
-    Knob (APVTS& s, const String& id, const String& text) : label (text), slider (Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow), att (s, id, slider)
+    Knob (APVTS& s, const String& id, const String& text, const String& help) : label (text), slider (Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow), att (s, id, slider)
     {
         auto* p = s.getParameter (id); slider.setTextBoxStyle (Slider::TextBoxBelow, false, 74, 16); slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
-        slider.setTitle (p->getName (64)); slider.setWantsKeyboardFocus (true); addAndMakeVisible (slider);
+        slider.setTitle (p->getName (64)); slider.setWantsKeyboardFocus (true); slider.setTooltip (help); addAndMakeVisible (slider);
     }
     void resized() override { slider.setBounds (getLocalBounds().withTrimmedTop (16)); }
     void paint (Graphics& g) override { g.setColour (Colour (isEnabled() ? theme (*this).dim : theme (*this).offText)); g.setFont (font (12, true)); g.drawText (label, getLocalBounds().removeFromTop (16), Justification::centred); }
@@ -56,19 +57,19 @@ struct Section : Component
 {
     Section (APVTS& s, size_t a, const SectionDef& d, bool app) : def (d), subtitle (app && d.tempoNote != nullptr ? d.tempoNote : d.subtitle)
     {
-        for (auto* id : d.knobs) addKnob (s, Processor::paramId (a, id), labelOf (a, id));
+        for (auto* id : d.knobs) addKnob (s, Processor::paramId (a, id), labelOf (a, id), helpFor (a, id));
         if (d.choiceId != nullptr)
         {
             const auto id = Processor::paramId (a, d.choiceId); auto* p = dynamic_cast<AudioParameterChoice*> (s.getParameter (id));
-            combo.addItemList (p->choices, 1); combo.setTitle (p->getName (64)); addAndMakeVisible (combo); ca = std::make_unique<APVTS::ComboBoxAttachment> (s, id, combo);
+            combo.addItemList (p->choices, 1); combo.setTitle (p->getName (64)); combo.setTooltip (helpFor (a, d.choiceId)); addAndMakeVisible (combo); ca = std::make_unique<APVTS::ComboBoxAttachment> (s, id, combo);
         }
         if (d.switchId != nullptr)
         {
-            toggle.setButtonText (d.title); addAndMakeVisible (toggle); toggle.onStateChange = [this] { sync(); };
+            toggle.setButtonText (d.title); toggle.setTooltip (helpFor (a, d.switchId)); addAndMakeVisible (toggle); toggle.onStateChange = [this] { sync(); };
             ta = std::make_unique<APVTS::ButtonAttachment> (s, Processor::paramId (a, d.switchId), toggle); sync();
         }
     }
-    void addKnob (APVTS& s, const String& id, const String& label) { addAndMakeVisible (knobs.add (new Knob (s, id, label))); }
+    void addKnob (APVTS& s, const String& id, const String& label, const String& help) { addAndMakeVisible (knobs.add (new Knob (s, id, label, help))); }
     static String labelOf (size_t a, const String& id)
     { if (id[0] == '*') return id.substring (1).toUpperCase(); for (auto& p : artists()[a].params) if (id == p.id) return p.label; jassertfalse; return {}; }
     void sync() { const bool on = ta == nullptr || toggle.getToggleState(); for (auto* k : knobs) k->setEnabled (on); combo.setEnabled (on); lit = on; repaint(); }
@@ -150,6 +151,66 @@ struct TunerView : Component
     Processor& p; ToggleButton silent; std::vector<double> recent; double shownHz = 0; int age = 1000, frame = 0;
 };
 
+// Explains the window and every control of the selected artist, in the order they appear.
+struct HelpView : Component
+{
+    struct Card { String title, about; std::vector<std::pair<String, String>> lines; Rectangle<float> area; };
+    struct Page : Component
+    {
+        static constexpr float pad = 14, label = 96;
+        static float height (const String& t, float w, float size) { AttributedString a (t); a.setFont (font (size)); TextLayout l; l.createLayout (a, w); return std::ceil (l.getHeight()); }
+        static void text (Graphics& g, const String& t, Rectangle<float> r, float size, Colour c) { AttributedString a (t); a.setFont (font (size)); a.setColour (c); a.draw (g, r); }
+        void arrange (int width)
+        {
+            const float gap = 8, w = ((float) width - gap) / 2; float y[2] = { 0, 0 };
+            for (auto& c : cards)
+            {
+                float h = pad * 2 + 22 + height (c.about, w - 2 * pad, 15) + 4; for (auto& l : c.lines) h += 6 + height (l.second, w - 2 * pad - label, 14);
+                const int k = y[1] < y[0] ? 1 : 0; c.area = { (float) k * (w + gap), y[k], w, h }; y[k] += h + gap;
+            }
+            setSize (width, (int) std::ceil (jmax (y[0], y[1]) - gap));
+        }
+        void paint (Graphics& g) override
+        {
+            auto& t = theme (*this);
+            for (auto& c : cards)
+            {
+                const auto b = c.area.reduced (0.5f); g.setColour (Colour (t.panel)); g.fillRoundedRectangle (b, 8); g.setColour (Colour (t.line)); g.drawRoundedRectangle (b, 8, 1);
+                auto r = c.area.reduced (pad); g.setColour (Colour (t.text)); g.setFont (font (15, true)); g.drawText (c.title, r.removeFromTop (22), Justification::topLeft);
+                text (g, c.about, r.removeFromTop (height (c.about, r.getWidth(), 15)), 15, Colour (t.text)); r.removeFromTop (4);
+                for (auto& l : c.lines)
+                {
+                    r.removeFromTop (6); auto row = r.removeFromTop (height (l.second, r.getWidth() - label, 14)); g.setColour (Colour (t.cool)); g.setFont (font (12, true));
+                    g.drawText (l.first, row.removeFromLeft (label).withHeight (17), Justification::centredLeft); text (g, l.second, row, 14, Colour (t.text));
+                }
+            }
+        }
+        std::vector<Card> cards;
+    };
+    HelpView() { setTitle ("Help"); view.setViewedComponent (&page, false); view.setScrollBarsShown (true, false); view.setScrollBarThickness (12); addAndMakeVisible (view); }
+    void show (size_t a, bool app)
+    {
+        auto& cards = page.cards; cards.clear();
+        cards.push_back ({ "THE WINDOW", "Signal runs from the top left to the bottom right. A dot beside a section's name turns it on or off. Hold the pointer over any control for a short explanation.", {
+            { "Artist tabs", "Each artist has its own amps, effects and sounds, and keeps its own settings while you switch." }, { "Sound menu", "Ready-made tones to start from. The song named under it is a pointer, not a copy." },
+            { "Reset", "Puts every knob back to the selected sound." }, { "Tuner", "Tunes the guitar. The output is muted until you close it, unless you turn that off." },
+            { "Updates", "Looks for new sounds and versions. It says so when one is ready to install." },
+            { "IN meter", "Your guitar. Hard strums should reach the shaded band." }, { "OUT meter", "The finished sound. Red means too loud: lower OUTPUT." }, { "HUMBUCKER", helpFor (a, "*humbucker") },
+            { "Knobs", "Drag up or down. Double-click for the default, or click the number to type a value." } }, {} });
+        for (auto& row : artists()[a].rows) for (auto& d : row)
+        {
+            Card c { d.title, helpFor (a, d.switchId != nullptr ? d.switchId : d.title), {}, {} };
+            if (d.choiceId != nullptr) c.lines.push_back ({ "Menu", helpFor (a, d.choiceId) });
+            for (auto* k : d.knobs) c.lines.push_back ({ Section::labelOf (a, k), helpFor (a, k) });
+            cards.push_back (std::move (c));
+        }
+        if (app) cards.back().lines.push_back ({ "TEMPO", helpFor (a, "*tempo") });
+        resized(); page.repaint(); view.setViewPosition (0, 0);
+    }
+    void resized() override { view.setBounds (getLocalBounds()); if (getWidth() > 0) page.arrange (getWidth() - 20); }
+    Page page; Viewport view;
+};
+
 struct Panel : Component, private ChangeListener
 {
     static constexpr int W = 1000, H = 700;
@@ -164,10 +225,11 @@ struct Panel : Component, private ChangeListener
         sounds.setTitle ("Sound"); sounds.onChange = [this] { const auto& all = lib->sounds[shown]; if (const int i = sounds.getSelectedId() - 1; isPositiveAndBelow (i, (int) all.size())) load (i); };
         prev.onClick = [this] { step (-1); }; next.onClick = [this] { step (1); }; prev.setTitle ("Previous sound"); next.setTitle ("Next sound");
         reset.setTooltip ("Put every control back to the selected sound"); reset.onClick = [this] { if (auto* s = lib->find (shown, p.soundName (shown))) p.applySound (shown, *s); };
-        hb.setButtonText ("HUMBUCKER"); hb.setTooltip ("Turn on for clean sounds with a full humbucker: shifts it toward a single coil"); hbAtt = std::make_unique<APVTS::ButtonAttachment> (p.state, "humbucker", hb);
+        hb.setButtonText ("HUMBUCKER"); hb.setTooltip (helpFor (0, "*humbucker")); hbAtt = std::make_unique<APVTS::ButtonAttachment> (p.state, "humbucker", hb);
         update.onClick = [this] { if (p.updater->status().state == Updater::Available) p.updater->install(); else showMenu(); };
-        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &tune, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
-        tune.setTooltip ("Tunes the guitar from its dry signal"); tune.onClick = [this] { showTuner (! tunerView.isVisible()); }; addChildComponent (tunerView);
+        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &tune, &help, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
+        tune.setTooltip ("Tunes the guitar from its dry signal"); tune.onClick = [this] { open (tunerView.isVisible() ? nullptr : &tunerView); }; addChildComponent (tunerView);
+        help.setTooltip ("Explains every control"); help.onClick = [this] { open (helpView.isVisible() ? nullptr : &helpView); }; addChildComponent (helpView);
         setSize (W, H); show (p.artist()); p.updater->addChangeListener (this); refreshUpdate(); p.updater->checkIfDue();
     }
     ~Panel() override { p.tuning = false; p.updater->removeChangeListener (this); }
@@ -177,10 +239,14 @@ struct Panel : Component, private ChangeListener
         shown = a; look.use (artists()[a].theme); for (size_t i = 0; i < artists().size(); ++i) tabs[(int) i]->setToggleState (i == a, dontSendNotification);
         sections.clear(); const bool app = p.wrapperType == AudioProcessor::wrapperType_Standalone;
         for (auto& row : artists()[a].rows) for (auto& d : row) addAndMakeVisible (sections.add (new Section (p.state, a, d, app)));
-        if (app) { auto* out = sections.getLast(); out->addKnob (p.state, "tempo", "TEMPO"); out->subtitle = "Level and app tempo"; }   // a DAW supplies its own tempo
-        showTuner (tunerView.isVisible()); refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
+        if (app) { auto* out = sections.getLast(); out->addKnob (p.state, "tempo", "TEMPO", helpFor (a, "*tempo")); out->subtitle = "Level and app tempo"; }   // a DAW supplies its own tempo
+        helpView.show (a, app); open (tunerView.isVisible() ? (Component*) &tunerView : helpView.isVisible() ? &helpView : nullptr); refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
     }
-    void showTuner (bool on) { tunerView.setVisible (on); tune.setToggleState (on, dontSendNotification); for (auto* s : sections) s->setVisible (! on); }
+    void open (Component* page)      // the tuner or the help in place of the controls, or null for the controls
+    {
+        tunerView.setVisible (page == &tunerView); helpView.setVisible (page == &helpView); tune.setToggleState (page == &tunerView, dontSendNotification); help.setToggleState (page == &helpView, dontSendNotification);
+        for (auto* s : sections) s->setVisible (page == nullptr);
+    }
     void refill()
     {
         lib = p.updater->library(); sounds.clear (dontSendNotification); int id = 0;
@@ -239,8 +305,8 @@ struct Panel : Component, private ChangeListener
     {
         auto top = Rectangle<int> (166, 14, 664, 32); const int w = jmin (150, top.getWidth() / jmax (1, tabs.size())); for (auto* t : tabs) t->setBounds (top.removeFromLeft (w));
         update.setBounds (W - 16 - 140, 14, 140, 32);
-        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32); tune.setBounds (446, 56, 72, 32);
-        tunerView.setBounds (Rectangle<int> (W, H).reduced (16).withTrimmedTop (122));
+        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32); tune.setBounds (446, 56, 72, 32); help.setBounds (526, 56, 72, 32);
+        for (Component* c : std::initializer_list<Component*> { &tunerView, &helpView }) c->setBounds (Rectangle<int> (W, H).reduced (16).withTrimmedTop (122));
         mIn.setBounds (740, 58, 244, 16); mOut.setBounds (740, 80, 244, 16); hb.setBounds (768, 102, 130, 20);
         if (sections.isEmpty()) return;
         auto r = Rectangle<int> (W, H).reduced (16).withTrimmedTop (122); const auto& rows = artists()[shown].rows; const int gap = 8, h = (r.getHeight() - gap * ((int) rows.size() - 1)) / (int) rows.size(); int i = 0;
@@ -252,7 +318,7 @@ struct Panel : Component, private ChangeListener
         }
     }
     Processor& p; Look& look; size_t shown = 0; std::shared_ptr<const Library> lib; String name;
-    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, tune { "Tuner" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" }; TunerView tunerView;
+    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, tune { "Tuner" }, help { "Help" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" }; TunerView tunerView; HelpView helpView;
     std::unique_ptr<APVTS::ButtonAttachment> hbAtt;
 };
 

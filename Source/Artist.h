@@ -12,6 +12,8 @@ struct ParamDef
 };
 // Knob ids starting with "*" are shared controls. tempoNote replaces the subtitle in the app, which has no host tempo.
 struct SectionDef { const char* title; const char* subtitle; const char* switchId; std::vector<const char*> knobs; const char* choiceId; int weight; const char* tempoNote = nullptr; };
+// What a control does, in the player's words. A section is found by its switch id, or by its title when it has no switch.
+using Help = std::vector<std::pair<const char*, const char*>>;
 struct Theme { juce::uint32 bg, panel, off, line, offLine, text, dim, offText, accent, cool, knob, knobOff, pointer, track; };
 
 struct ArtistEngine
@@ -27,12 +29,13 @@ struct Artist
 {
     const char* id; const char* name; Theme theme;
     std::vector<ParamDef> params; std::vector<std::vector<SectionDef>> rows;
-    std::function<std::unique_ptr<ArtistEngine>()> makeEngine;
+    std::function<std::unique_ptr<ArtistEngine>()> makeEngine; Help help;
 };
 
 // Projects store the artist by position: add new artists at the end and never reorder.
 constexpr int maxArtists = 32;
 const std::vector<Artist>& artists();
+juce::String helpFor (size_t artist, const juce::String& id);   // also knows the shared controls, "*input" and so on
 
 // Ties each control to a field of the engine's own Params struct.
 template <class P> struct Binder
