@@ -1,1 +1,1 @@
-First release: Jack Garratt, Polyphia and Avralize sounds in one plugin.
+New: a tuner, next to the Reset button. It works on the dry guitar and mutes the output while you tune.

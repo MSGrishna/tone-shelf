@@ -60,6 +60,11 @@ int main (int argc, char** argv)
         {
             p.selectArtist (a); std::unique_ptr<AudioProcessorEditor> e (p.createEditor());
             MessageManager::getInstance()->runDispatchLoopUntil (150);
+            if (argc > 3 && a < 2)   // with the tuner open on a slightly flat A2
+            {
+                for (auto* c : e->getChildComponent (0)->getChildren()) if (auto* b = dynamic_cast<TextButton*> (c); b != nullptr && b->getButtonText() == "Tuner") b->onClick();
+                Buf s (1, 48000); for (int i = 0; i < 48000; ++i) s.setSample (0, i, 0.1f * (float) std::sin (2 * MathConstants<double>::pi * (a == 0 ? 109.2 : 146.85) * i / fs)); play (p, s, fs, 256); MessageManager::getInstance()->runDispatchLoopUntil (400);
+            }
             FileOutputStream f (dir.getChildFile (String (artists()[a].id) + ".png")); f.setPosition (0); f.truncate(); PNGImageFormat().writeImageToStream (e->createComponentSnapshot (e->getLocalBounds()), f);
         }
         return 0;
@@ -89,6 +94,19 @@ int main (int argc, char** argv)
         for (auto* x : p.getParameters()) { auto* y = q.state.getParameter (dynamic_cast<RangedAudioParameter*> (x)->paramID); if (std::abs (x->getValue() - y->getValue()) > 1e-5f) { same = false; std::cout << x->getName (60) << std::endl; } }
         check (same && q.artist() == 1 && q.soundName (1) == lib->sounds[1][2].name && q.soundName (2) == lib->sounds[2][4].name && q.scale == 1.3f, "saving and reopening keeps everything");
         q.setStateInformation ("garbage", 7); check (q.artist() == 1, "a damaged state is ignored");
+    }
+    { // tuner: a decaying string with slightly sharp upper partials, a strong 2nd harmonic and some noise
+        Random r (5); double worst = 0; int missed = 0, count = 0;
+        auto string = [&] (double f, double sr, double at) { std::vector<float> v ((size_t) (sr * tunerWindow)); for (size_t i = 0; i < v.size(); ++i) { const double t = at + (double) i / sr; double s = 0; for (int h = 1; h < 14 && h * f < sr / 2; ++h) s += (h == 2 ? 1.5 : 1.0) / h * std::exp (-t * (0.6 + 0.5 * h)) * std::sin (2 * MathConstants<double>::pi * f * h * std::sqrt (1 + 4e-5 * h * h) * t + h); v[i] = (float) (0.05 * s + 2e-4 * (r.nextFloat() - 0.5f)); } return v; };
+        for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0 }) for (int midi = 28; midi <= 88; midi += sr == 48000 ? 1 : 6) for (double off : { -30.0, 0.0, 12.0 }) for (double at : { 0.1, 1.0 })
+        { const double f = 440 * std::pow (2, (midi - 69 + off / 100) / 12), hz = findPitch (string (f, sr, at), sr); ++count; if (hz <= 0 || std::abs (1200 * std::log2 (hz / f)) > 20) { ++missed; std::cout << "     missed " << f << " Hz at " << sr << ": " << hz << std::endl; } else worst = jmax (worst, std::abs (1200 * std::log2 (hz / f))); }
+        check (missed == 0 && worst < 1.5, "tuner: " + String (count) + " notes from E1 to E6, " + String (missed) + " missed, worst error " + String (worst, 2) + " cents");
+        std::vector<float> noise (7680), quiet (7680); for (auto& x : noise) x = 0.1f * (r.nextFloat() - 0.5f); check (findPitch (noise, fs) == 0 && findPitch (quiet, fs) == 0, "tuner shows nothing for noise or silence");
+        const auto n = nearestNote (82.0); check (n.midi == 40 && std::abs (n.cents + 8.6) < 0.1, "tuner: 82 Hz is E2, 8.6 cents flat");
+        // the whole path: a real pluck through the plugin, muted
+        Buf s (1, (int) fs); s.clear(); pluck (s, fs, 0.0, 110, 0.99, 0.2f); p.tuning = true; const Buf o = play (p, s, fs, 256); const double hz = findPitch (p.tuner.latest ((size_t) (fs * tunerWindow)), fs);
+        check (std::abs (hz - 110) < 1 && o.getMagnitude (4800, 40000) == 0, "tuning in the plugin: heard " + String (hz, 1) + " Hz, output muted"); p.tuning = false;
+        const Buf back = play (p, s, fs, 256); check (back.getMagnitude (4800, 20000) > 0.01f, "sound returns after tuning");
     }
     { // sound files
         const auto f = File::createTempFile ("json"); auto text = File (TS_SOURCE).getChildFile ("presets/presets.json").loadFileAsString();

@@ -79,6 +79,8 @@ void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
             if (auto q = pos->getBpm(); q && *q > 0) t.bpm = *q;
             if (auto q = pos->getPpqPosition(); q && pos->getIsPlaying()) { t.ppq = *q; t.playing = true; }
         }
+    const bool tune = tuning.load();
+    if (tune) { const float* l = b.getReadPointer (0); const float* r = nIn > 1 ? b.getReadPointer (1) : l; for (int i = 0; i < n; ++i) tuner.push (0.5f * (l[i] + r[i])); }
     const size_t want = artist();
     for (int i = 0; i < n;)
     {
@@ -95,6 +97,10 @@ void Processor::processBlock (AudioBuffer<float>& b, MidiBuffer&)
         if (target == 0 && fade == 0) { playing = want; slots[playing].engine->reset(); }
         i += m; t.ppq += m * t.bpm / 60.0 / getSampleRate();
     }
+    const float open = tune && tunerMutes.load() && ! isNonRealtime() ? 0.0f : 1.0f;    // never silences a render
+    if (open == 0 && mute == 0) level[1] = 0;
+    if (mute != 1 || open != 1)
+        for (int i = 0; i < n; ++i) { mute += jlimit (-fadeStep, fadeStep, open - mute); for (int c = 0; c < nOut; ++c) b.getWritePointer (c)[i] *= mute; }
 }
 
 void Processor::getStateInformation (MemoryBlock& m)

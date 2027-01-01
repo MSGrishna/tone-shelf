@@ -21,6 +21,7 @@ If the delay between playing and hearing is noticeable, run `pw-metadata -n sett
 - Plug into the interface's instrument (Hi-Z) input. Turn INPUT until your hardest strums reach the shaded band on the IN meter.
 - INPUT, GATE and HUMBUCKER belong to your guitar and stay put when you change artist or sound. Every artist keeps its own knob settings, so you can switch back and forth. The artist can also be automated in the DAW.
 - For heavy sounds use the bridge humbucker with HUMBUCKER off, and raise GATE if you hear hiss in the rests. For clean sounds on full humbuckers, turn HUMBUCKER on.
+- **Tuner** sits next to Reset. It reads the dry guitar, shows any note down to the lowest seven-string tunings (A = 440 Hz) and mutes the output until you close it. In a DAW the track must be armed with monitoring on, so the plugin hears you.
 - Tempo effects follow the DAW. The app has its own TEMPO knob.
 
 ## Updates

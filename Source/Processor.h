@@ -1,5 +1,6 @@
 #pragma once
 #include "Updater.h"
+#include "Tuner.h"
 
 class Processor : public juce::AudioProcessor
 {
@@ -34,9 +35,10 @@ public:
     juce::AudioProcessorValueTreeState state;
     std::array<std::atomic<float>, 2> level {}; std::atomic<float> scale { 1 };
     juce::SharedResourcePointer<Updater> updater;
+    TunerFeed tuner; std::atomic<bool> tuning { false }, tunerMutes { true };   // not saved: tuning ends when the window closes
 private:
     struct Slot { std::unique_ptr<ArtistEngine> engine; std::vector<std::atomic<float>*> raw; std::vector<float> values; juce::String sound; };
     std::vector<Slot> slots; juce::CriticalSection names;
     std::atomic<float>*rawArtist, *rawInput, *rawGate, *rawHumbucker, *rawTempo;
-    size_t playing = 0; float fade = 1, fadeStep = 0.01f; bool prepared = false;
+    size_t playing = 0; float fade = 1, fadeStep = 0.01f; float mute = 1; bool prepared = false;
 };

@@ -104,10 +104,56 @@ struct Meter : Component
     String name; float v = -60;
 };
 
+// Covers the controls while tuning. Reads the dry guitar, so the selected sound makes no difference.
+struct TunerView : Component
+{
+    explicit TunerView (Processor& pr) : p (pr)
+    {
+        silent.setButtonText ("MUTE WHILE TUNING"); silent.setToggleState (p.tunerMutes, dontSendNotification); silent.onClick = [this] { p.tunerMutes = silent.getToggleState(); }; addAndMakeVisible (silent);
+        setTitle ("Tuner");
+    }
+    void visibilityChanged() override { if (! isVisible()) { p.tuning = false; return; } p.tuner.clear(); recent.clear(); age = 1000; p.tuning = true; }
+    void tick()
+    {
+        if (! isVisible() || ++frame % 2 != 0) return;
+        const double fs = p.getSampleRate(); const double hz = fs > 0 ? findPitch (p.tuner.latest ((size_t) (fs * tunerWindow)), fs) : 0;
+        if (hz > 0)
+        {
+            // the middle of the last few readings ignores a stray one; a new note starts afresh
+            if (! recent.empty() && std::abs (1200 * std::log2 (hz / recent.back())) > 60) recent.clear();
+            recent.push_back (hz); if (recent.size() > 5) recent.erase (recent.begin());
+            auto s = recent; std::sort (s.begin(), s.end()); shownHz = s[s.size() / 2]; age = 0;
+        }
+        else if (++age > 4) recent.clear();
+        repaint();
+    }
+    void paint (Graphics& g) override
+    {
+        auto& c = theme (*this); auto b = getLocalBounds().toFloat().reduced (0.5f); g.setColour (Colour (c.panel)); g.fillRoundedRectangle (b, 8); g.setColour (Colour (c.line)); g.drawRoundedRectangle (b, 8, 1);
+        const bool have = shownHz > 0 && age < 30; const Note n = nearestNote (have ? shownHz : 440); const bool good = have && std::abs (n.cents) < 3;   // the last note stays for two seconds
+        const float fadeOut = age < 5 ? 1.0f : 0.45f; const Colour mark = Colour (good ? c.cool : c.accent).withMultipliedAlpha (fadeOut);
+        const auto mid = b.getCentreX(); g.setColour (have ? (good ? mark : Colour (c.text).withMultipliedAlpha (fadeOut)) : Colour (c.offText));
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        g.setFont (font (130, true)); g.drawText (have ? names[n.midi % 12] : "-", Rectangle<float> (mid - 150, 50, 300, 140), Justification::centred);
+        if (have) { g.setFont (font (30, true)); g.drawText (String (n.midi / 12 - 1), Rectangle<float> (mid + 105, 140, 60, 36), Justification::centredLeft); }
+        const float half = 360, y = 290; auto x = [&] (double cents) { return mid + (float) (cents / 50) * half; };
+        g.setColour (Colour (c.cool).withAlpha (0.25f)); g.fillRect (Rectangle<float>::leftTopRightBottom (x (-3), y - 42, x (3), y + 42));
+        for (int k = -50; k <= 50; k += 5) { const float h = k == 0 ? 42.0f : k % 10 == 0 ? 20.0f : 11.0f; g.setColour (Colour (k == 0 ? c.cool : c.line)); g.fillRect (x (k) - 1, y - h, 2.0f, h * 2); }
+        g.setColour (Colour (c.dim)); g.setFont (font (14, true)); g.drawText ("FLAT", Rectangle<float> (x (-50) - 30, y + 46, 60, 20), Justification::centred); g.drawText ("SHARP", Rectangle<float> (x (50) - 30, y + 46, 60, 20), Justification::centred);
+        if (have) { g.setColour (mark); g.fillRoundedRectangle (x (jlimit (-50.0, 50.0, n.cents)) - 4, y - 48, 8, 96, 4); }
+        const int cents = roundToInt (std::abs (n.cents));
+        g.setColour (have ? mark : Colour (c.dim)); g.setFont (font (24, true));
+        g.drawText (! have ? "Play one string" : good ? "In tune" : String (cents) + (cents == 1 ? " cent" : " cents") + (n.cents < 0 ? " flat, tune up" : " sharp, tune down"), Rectangle<float> (mid - 250, y + 72, 500, 32), Justification::centred);
+        g.setColour (Colour (c.dim)); g.setFont (font (15)); g.drawText (have ? String (shownHz, 1) + " Hz" : "A = 440 Hz", Rectangle<float> (mid - 150, y + 108, 300, 22), Justification::centred);
+    }
+    void resized() override { silent.setBounds (getWidth() / 2 - 85, getHeight() - 52, 180, 24); }
+    Processor& p; ToggleButton silent; std::vector<double> recent; double shownHz = 0; int age = 1000, frame = 0;
+};
+
 struct Panel : Component, private ChangeListener
 {
     static constexpr int W = 1000, H = 700;
-    Panel (Processor& pr, Look& l) : p (pr), look (l)
+    Panel (Processor& pr, Look& l) : p (pr), look (l), tunerView (pr)
     {
         for (size_t a = 0; a < artists().size(); ++a)
         {
@@ -120,10 +166,11 @@ struct Panel : Component, private ChangeListener
         reset.setTooltip ("Put every control back to the selected sound"); reset.onClick = [this] { if (auto* s = lib->find (shown, p.soundName (shown))) p.applySound (shown, *s); };
         hb.setButtonText ("HUMBUCKER"); hb.setTooltip ("Turn on for clean sounds with a full humbucker: shifts it toward a single coil"); hbAtt = std::make_unique<APVTS::ButtonAttachment> (p.state, "humbucker", hb);
         update.onClick = [this] { if (p.updater->status().state == Updater::Available) p.updater->install(); else showMenu(); };
-        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
+        for (Component* c : std::initializer_list<Component*> { &sounds, &prev, &next, &reset, &tune, &hb, &update, &mIn, &mOut }) addAndMakeVisible (c);
+        tune.setTooltip ("Tunes the guitar from its dry signal"); tune.onClick = [this] { showTuner (! tunerView.isVisible()); }; addChildComponent (tunerView);
         setSize (W, H); show (p.artist()); p.updater->addChangeListener (this); refreshUpdate(); p.updater->checkIfDue();
     }
-    ~Panel() override { p.updater->removeChangeListener (this); }
+    ~Panel() override { p.tuning = false; p.updater->removeChangeListener (this); }
 
     void show (size_t a)
     {
@@ -131,8 +178,9 @@ struct Panel : Component, private ChangeListener
         sections.clear(); const bool app = p.wrapperType == AudioProcessor::wrapperType_Standalone;
         for (auto& row : artists()[a].rows) for (auto& d : row) addAndMakeVisible (sections.add (new Section (p.state, a, d, app)));
         if (app) { auto* out = sections.getLast(); out->addKnob (p.state, "tempo", "TEMPO"); out->subtitle = "Level and app tempo"; }   // a DAW supplies its own tempo
-        refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
+        showTuner (tunerView.isVisible()); refill(); resized(); getTopLevelComponent()->sendLookAndFeelChange(); getTopLevelComponent()->repaint();
     }
+    void showTuner (bool on) { tunerView.setVisible (on); tune.setToggleState (on, dontSendNotification); for (auto* s : sections) s->setVisible (! on); }
     void refill()
     {
         lib = p.updater->library(); sounds.clear (dontSendNotification); int id = 0;
@@ -150,7 +198,7 @@ struct Panel : Component, private ChangeListener
     void step (int d) { const int n = (int) lib->sounds[shown].size(); const int i = sounds.getSelectedId() - 1; load (i < 0 ? 0 : (i + d + n) % n); }
     void tick()
     {
-        mIn.feed (p.level[0].exchange (0)); mOut.feed (p.level[1].exchange (0));
+        mIn.feed (p.level[0].exchange (0)); mOut.feed (p.level[1].exchange (0)); tunerView.tick();
         if (p.artist() != shown) show (p.artist()); else syncName();
     }
 
@@ -191,7 +239,8 @@ struct Panel : Component, private ChangeListener
     {
         auto top = Rectangle<int> (166, 14, 664, 32); const int w = jmin (150, top.getWidth() / jmax (1, tabs.size())); for (auto* t : tabs) t->setBounds (top.removeFromLeft (w));
         update.setBounds (W - 16 - 140, 14, 140, 32);
-        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32);
+        prev.setBounds (20, 56, 32, 32); sounds.setBounds (58, 56, 260, 32); next.setBounds (324, 56, 32, 32); reset.setBounds (366, 56, 72, 32); tune.setBounds (446, 56, 72, 32);
+        tunerView.setBounds (Rectangle<int> (W, H).reduced (16).withTrimmedTop (122));
         mIn.setBounds (740, 58, 244, 16); mOut.setBounds (740, 80, 244, 16); hb.setBounds (768, 102, 130, 20);
         if (sections.isEmpty()) return;
         auto r = Rectangle<int> (W, H).reduced (16).withTrimmedTop (122); const auto& rows = artists()[shown].rows; const int gap = 8, h = (r.getHeight() - gap * ((int) rows.size() - 1)) / (int) rows.size(); int i = 0;
@@ -203,7 +252,7 @@ struct Panel : Component, private ChangeListener
         }
     }
     Processor& p; Look& look; size_t shown = 0; std::shared_ptr<const Library> lib; String name;
-    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" };
+    OwnedArray<TextButton> tabs; OwnedArray<Section> sections; ComboBox sounds; TextButton prev { "<" }, next { ">" }, reset { "Reset" }, tune { "Tuner" }, update; ToggleButton hb; Meter mIn { "IN" }, mOut { "OUT" }; TunerView tunerView;
     std::unique_ptr<APVTS::ButtonAttachment> hbAtt;
 };
 
